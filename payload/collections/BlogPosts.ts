@@ -1,4 +1,5 @@
 import type { CollectionConfig } from "payload"
+import { EXPERIMENTAL_TableFeature, lexicalEditor } from "@payloadcms/richtext-lexical"
 import { contentManagerOnly, superAdminOnly } from "../access/adminRoles"
 import { revalidatePath, revalidateTag } from "next/cache"
 import { ensureSlug } from "../hooks/ensureSlug"
@@ -47,6 +48,12 @@ export const BlogPosts: CollectionConfig = {
       type: "richText",
       label: "Содержание",
       required: true,
+      editor: lexicalEditor({
+        features: ({ defaultFeatures }) => [
+          ...defaultFeatures,
+          EXPERIMENTAL_TableFeature(),
+        ],
+      }),
     },
     {
       name: "coverImage",
