@@ -40,6 +40,10 @@ const BLOG_SEO: Record<string, BlogSeoEntry> = {
     title: "Каппинг кофе: что это и как проводить | 10coffee",
     description: "Каппинг кофе: что это, зачем нужен и как провести дома. Пропорции 8,25 г на 150 мл, вода 93 °C, этапы дегустации и разбор критериев вкуса.",
   },
+  "immersionnaya-voronka": {
+    title: "Иммерсионная воронка: как заварить кофе | 10coffee",
+    description: "Как заварить кофе в иммерсионной воронке: 20 г кофе на 320 мл воды, 93 °C и 4 минуты. Выбор помола, пошаговый рецепт и настройка вкуса.",
+  },
 }
 
 export function getBlogSeo(slug: string): BlogSeoEntry | undefined {
