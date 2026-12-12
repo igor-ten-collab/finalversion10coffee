@@ -52,6 +52,10 @@ const BLOG_SEO: Record<string, BlogSeoEntry> = {
     title: "Степени обжарки кофе: виды и влияние на вкус | 10coffee",
     description: "Светлая, средняя и тёмная обжарка кофе: чем отличаются вкус, аромат и кислотность, что означают City и French и как выбрать зерно.",
   },
+  kakrastetcoffee: {
+    title: "Как растёт кофе: от семени до кофейной ягоды | 10coffee",
+    description: "Как растёт кофе в природе и на плантации: условия для кофейного дерева, этапы от семени до цветения и ягод, различия арабики и робусты.",
+  },
 }
 
 export function getBlogSeo(slug: string): BlogSeoEntry | undefined {
