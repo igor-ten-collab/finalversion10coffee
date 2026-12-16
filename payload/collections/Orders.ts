@@ -1,9 +1,9 @@
 import type { Access, CollectionConfig, Where } from "payload"
 import { calculateOrderLineDiscounts } from "@/lib/order-line-discounts"
 import { dbQuery } from "@/lib/db"
-import { getMoyskladConfig } from "@/lib/moysklad/config"
-import { retryFailedMoyskladOrders } from "@/lib/moysklad/order-retry"
 import { handleOrderLinkRepair } from "@/lib/moysklad/order-link-endpoint"
+import { getCoffeeskladConfig, isCoffeeskladReady } from "@/lib/coffeesklad/config"
+import { retryCoffeeskladOrders } from "@/lib/coffeesklad/order-retry"
 import { canReadOperations, canRunIntegrations, getAllowedSalesChannels, operationsCreateAccess, operationsDeleteAccess, operationsUpdateAccess } from "../access/adminRoles"
 import { orderWorkspaceBaseFilter } from "../admin/workspace"
 import { accrueLoyaltyForDeliveredOrder, releaseLoyaltyReservation, reverseLoyaltyForReturnedOrder } from "@/lib/loyalty"
@@ -57,7 +57,7 @@ export const Orders: CollectionConfig = {
       "createdAt",
     ],
     components: {
-      beforeList: ["/payload/components/MoyskladOrderRetryButton"],
+      beforeList: ["/payload/components/CoffeeskladOrderSyncButton"],
     },
   },
   labels: {
@@ -68,16 +68,14 @@ export const Orders: CollectionConfig = {
   endpoints: [
     { path: "/moysklad/relink", method: "post", handler: handleOrderLinkRepair },
     {
-      path: "/moysklad/retry",
+      path: "/coffeesklad/sync",
       method: "post",
       handler: async (req) => {
         if (!canRunIntegrations(req.user)) {
           return Response.json({ ok: false, error: "Недостаточно прав" }, { status: 403 })
         }
-
-        const config = getMoyskladConfig()
-        if (!config.enabled || !config.syncOrdersOnCreate) {
-          return Response.json({ ok: false, error: "Выгрузка заказов в МойСклад отключена" }, { status: 400 })
+        if (!isCoffeeskladReady(getCoffeeskladConfig())) {
+          return Response.json({ ok: false, error: "КофеСклад не настроен" }, { status: 400 })
         }
 
         let orderIds: (string | number)[] | undefined
@@ -87,7 +85,7 @@ export const Orders: CollectionConfig = {
             orderIds = body.orderIds
           }
         } catch {
-          // No/invalid JSON body — fall back to the full background sweep.
+          // Без тела запроса выполняется полная проверка невыгруженных заказов.
         }
 
         const encoder = new TextEncoder()
@@ -98,10 +96,7 @@ export const Orders: CollectionConfig = {
             }
 
             try {
-              const result = await retryFailedMoyskladOrders(req.payload, {
-                includeAllUnexported: true,
-                includeExisting: true,
-                minAgeMs: 0,
+              const result = await retryCoffeeskladOrders(req.payload, {
                 orderIds,
                 onProgress: (event) => send({ ...event }),
               })
@@ -112,7 +107,7 @@ export const Orders: CollectionConfig = {
                 ok: false,
                 error: error instanceof Error
                   ? error.message
-                  : "Не удалось повторить выгрузку заказов в МойСклад",
+                  : "Не удалось выгрузить заказы в КофеСклад",
               })
             } finally {
               controller.close()

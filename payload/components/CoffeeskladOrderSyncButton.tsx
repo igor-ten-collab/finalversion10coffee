@@ -9,6 +9,7 @@ interface RetryOrderResult {
   success: boolean
   error?: string
   skipped?: boolean
+  duplicate?: boolean
 }
 
 interface LogEntry {
@@ -20,33 +21,24 @@ interface FinalResult {
   ok?: boolean
   error?: string
   checked?: number
-  retryable?: number
-  synced?: number
-  due?: number
+  candidates?: number
+  attempted?: number
   succeeded?: number
+  duplicates?: number
+  skipped?: number
   failed?: number
-  trashedSkipped?: number
-  skippedTotal?: number
   retried?: RetryOrderResult[]
 }
 
-export default function MoyskladOrderRetryButton() {
+export default function CoffeeskladOrderSyncButton() {
   const [loading, setLoading] = useState(false)
   const [progress, setProgress] = useState({ current: 0, total: 0 })
   const [log, setLog] = useState<LogEntry[]>([])
   const [final, setFinal] = useState<FinalResult | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
-  // "allAvailable" means the admin clicked "Выбрать все (N)" across the whole
-  // filtered list, not just the current page — in that case we don't have a
-  // reliable client-side list of every id, so we fall back to the full sweep
-  // (which already covers every order) instead of guessing a partial list.
-  //
-  // Payload's `selected` is a Map<id, boolean>, not a plain object — using
-  // Object.keys() on it silently returns an empty array (Map entries aren't
-  // enumerable own properties), which was the actual bug here: the request
-  // always went out with no orderIds and silently fell back to a full sweep.
-  // `selectedIDs` is the hook's own already-reduced array of checked ids.
+  // При выборе «Все (N)» надёжного списка ID на клиенте нет, поэтому сервер
+  // выполняет полную проверку подходящих невыгруженных заказов.
   const { count, selectedIDs, selectAll } = useSelection()
   const selectedIds = selectAll === "allAvailable" ? null : selectedIDs
   const hasExplicitSelection = count > 0 && selectAll !== "allAvailable"
@@ -55,7 +47,7 @@ export default function MoyskladOrderRetryButton() {
     setLog((prev) => [...prev.slice(-99), entry])
   }
 
-  async function runRetry(orderIds?: (string | number)[]) {
+  async function runSync(orderIds?: (string | number)[]) {
     setLoading(true)
     setLog([])
     setFinal(null)
@@ -64,7 +56,7 @@ export default function MoyskladOrderRetryButton() {
     abortRef.current = abort
 
     try {
-      const response = await fetch("/api/orders/moysklad/retry", {
+      const response = await fetch("/api/orders/coffeesklad/sync", {
         method: "POST",
         credentials: "include",
         signal: abort.signal,
@@ -106,14 +98,14 @@ export default function MoyskladOrderRetryButton() {
               }
               appendLog({ message: event.message, type: event.type })
             }
-          } catch { /* skip malformed */ }
+          } catch { /* пропускаем повреждённую SSE-строку */ }
         }
       }
     } catch (error) {
       if ((error as Error).name !== "AbortError") {
         setFinal({
           ok: false,
-          error: error instanceof Error ? error.message : "Не удалось запустить повторную синхронизацию заказов",
+          error: error instanceof Error ? error.message : "Не удалось запустить выгрузку заказов в КофеСклад",
         })
       }
     } finally {
@@ -122,13 +114,16 @@ export default function MoyskladOrderRetryButton() {
     }
   }
 
-  function cancelRetry() {
+  function cancelSync() {
     abortRef.current?.abort()
     setLoading(false)
   }
 
   const pct = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0
   const failedOrders = final?.retried?.filter((item) => !item.success && !item.skipped) || []
+  const counters = final
+    ? `Проверено ${final.checked || 0}, к выгрузке ${final.candidates || 0}, отправлено ${final.succeeded || 0}, пропущено ${final.skipped || 0}, ошибок ${final.failed || 0}.`
+    : ""
 
   return (
     <div
@@ -142,11 +137,11 @@ export default function MoyskladOrderRetryButton() {
     >
       <div style={{ display: "flex", justifyContent: "space-between", gap: "16px", alignItems: "center", flexWrap: "wrap" }}>
         <div>
-          <h2 style={{ margin: "0 0 6px", fontSize: "18px" }}>МойСклад: заказы</h2>
+          <h2 style={{ margin: "0 0 6px", fontSize: "18px" }}>КофеСклад: заказы</h2>
           <p style={{ margin: 0, color: "#666", fontSize: "13px" }}>
             {hasExplicitSelection
-              ? `Отмечено заказов: ${count}. Можно выгрузить только их, либо запустить полную проверку по всем заказам.`
-              : "Кнопка заново выгрузит неотправленные заказы и обновит уже созданные заказы в МойСклад."}
+              ? `Отмечено заказов: ${count}. Неподходящие и уже выгруженные заказы будут пропущены.`
+              : "Выгрузит невыгруженные и ошибочные заказы. Данные покупателя передаются вместе с заказом."}
           </p>
         </div>
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
@@ -154,7 +149,7 @@ export default function MoyskladOrderRetryButton() {
             <button
               type="button"
               disabled={loading}
-              onClick={() => runRetry(selectedIds || undefined)}
+              onClick={() => runSync(selectedIds || undefined)}
               style={{
                 padding: "10px 16px",
                 borderRadius: "999px",
@@ -171,7 +166,7 @@ export default function MoyskladOrderRetryButton() {
           )}
           <button
             type="button"
-            onClick={loading ? cancelRetry : () => runRetry()}
+            onClick={loading ? cancelSync : () => runSync()}
             style={{
               padding: "10px 16px",
               borderRadius: "999px",
@@ -183,7 +178,7 @@ export default function MoyskladOrderRetryButton() {
               whiteSpace: "nowrap",
             }}
           >
-            {loading ? "Отмена" : "Повторить/обновить выгрузку заказов"}
+            {loading ? "Отмена" : "Выгрузить невыгруженные"}
           </button>
         </div>
       </div>
@@ -255,16 +250,12 @@ export default function MoyskladOrderRetryButton() {
         >
           {final.ok ? (
             <span>
-              Готово: проверено {final.checked || 0}, к выгрузке {final.synced ?? final.retryable ?? 0}, отправлено{" "}
-              {final.succeeded || 0}, пропущено {final.skippedTotal ?? final.trashedSkipped ?? 0}, ошибок {final.failed || 0}.
+              {`Готово: проверено ${final.checked || 0}, к выгрузке ${final.candidates || 0}, отправлено ${final.succeeded || 0}${(final.duplicates || 0) > 0 ? ` (уже существовали: ${final.duplicates})` : ""}, пропущено ${final.skipped || 0}, ошибок ${final.failed || 0}.`}
             </span>
           ) : (
             <div>
-              <div>{final.error || "Повторная синхронизация завершилась с ошибками"}</div>
-              <div style={{ marginTop: "6px" }}>
-                Проверено {final.checked || 0}, к выгрузке {final.synced ?? final.retryable ?? 0}, отправлено {final.succeeded || 0},
-                пропущено {final.skippedTotal ?? final.trashedSkipped ?? 0}, ошибок {final.failed || 0}.
-              </div>
+              <div>{final.error || "Выгрузка в КофеСклад завершилась с ошибками"}</div>
+              <div style={{ marginTop: "6px" }}>{counters}</div>
               {failedOrders.length > 0 && (
                 <ul style={{ margin: "8px 0 0", paddingLeft: "18px" }}>
                   {failedOrders.slice(0, 5).map((order) => (

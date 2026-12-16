@@ -2,7 +2,7 @@ import { default as default_2c0fc6b26878d090320397abae54b471 } from '../../../pa
 import { default as default_6a204e64c523e2c273ea9d9429f83351 } from '../../../payload/components/MoyskladOrderLinkRepair'
 import { default as default_85e396daa2ab3886aa9428cc84e9471e } from '../../../payload/components/OrderClientCompanyField'
 import { default as default_0f3c28c0f569dde18fb1427e58cc1418 } from '../../../payload/components/OrderItemProductPicker'
-import { default as default_0ef052de648d309538212e8af9eb37d1 } from '../../../payload/components/MoyskladOrderRetryButton'
+import { default as default_0ef052de648d309538212e8af9eb37d1 } from '../../../payload/components/CoffeeskladOrderSyncButton'
 import { default as default_a7a591272d1175fa6786d0420d4a2476 } from '../../../payload/components/IssuePromoButton'
 import { default as default_2b51eb54bf9dc710843a5d5856532549 } from '../../../payload/components/FavoritesAnalyticsDashboard'
 import { default as default_f968dbdc919ca4a487572670a38751cb } from '../../../payload/components/SlugField'
@@ -48,7 +48,7 @@ export const importMap = {
   "/payload/components/MoyskladOrderLinkRepair#default": default_6a204e64c523e2c273ea9d9429f83351,
   "/payload/components/OrderClientCompanyField#default": default_85e396daa2ab3886aa9428cc84e9471e,
   "/payload/components/OrderItemProductPicker#default": default_0f3c28c0f569dde18fb1427e58cc1418,
-  "/payload/components/MoyskladOrderRetryButton#default": default_0ef052de648d309538212e8af9eb37d1,
+  "/payload/components/CoffeeskladOrderSyncButton#default": default_0ef052de648d309538212e8af9eb37d1,
   "/payload/components/IssuePromoButton#default": default_a7a591272d1175fa6786d0420d4a2476,
   "/payload/components/FavoritesAnalyticsDashboard#default": default_2b51eb54bf9dc710843a5d5856532549,
   "/payload/components/SlugField#default": default_f968dbdc919ca4a487572670a38751cb,

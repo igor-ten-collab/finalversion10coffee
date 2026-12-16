@@ -12,6 +12,13 @@ interface WebhookItem {
 
 interface WebhookBody {
   order_created?: string
+  customer: {
+    name: string
+    inn: string
+    phone: string
+    email: string
+    address: string
+  }
   items: WebhookItem[]
 }
 
@@ -86,6 +93,13 @@ test("site order export preserves timestamp, line discounts and exact kopecks", 
 
   assert.ok(body)
   assert.equal(body.order_created, order570.createdAt)
+  assert.deepEqual(body.customer, {
+    name: "Тестовый покупатель",
+    inn: "",
+    phone: "",
+    email: "",
+    address: "",
+  })
   assert.deepEqual(
     body.items.map((item) => ({
       base_price: item.base_price,
