@@ -28,12 +28,15 @@ function useCoffeeskladFixture(t: test.TestContext) {
   })
 }
 
+const acquiredLock = () => ({ release: async () => undefined })
+
 test("status worker imports hidden drafts before existing price synchronization", async (t) => {
   useCoffeeskladFixture(t)
   let imported: unknown
   const payload = { find: async () => ({ docs: [] }) } as unknown as Payload
 
   const result = await runCoffeeskladStatusSync(payload, {
+    acquireLock: async () => acquiredLock(),
     importCatalog: async (_payload, receivedItems) => {
       imported = receivedItems
       return { createdProducts: 1, updatedProducts: 0, addedVariants: 1, conflicts: [] }
@@ -59,6 +62,7 @@ test("status worker stops before price reads and writes when catalog links confl
   } as unknown as Payload
 
   const result = await runCoffeeskladStatusSync(payload, {
+    acquireLock: async () => acquiredLock(),
     importCatalog: async () => ({
       createdProducts: 0,
       updatedProducts: 0,
@@ -70,4 +74,46 @@ test("status worker stops before price reads and writes when catalog links confl
   assert.equal(result.ok, false)
   assert.deepEqual(result.errors, ["Brazil: штрихкоды связаны с несколькими товарами"])
   assert.equal(productReads, 0)
+})
+
+test("status worker skips import when another sync holds the lock", async (t) => {
+  useCoffeeskladFixture(t)
+  let imports = 0
+  const payload = { find: async () => ({ docs: [] }) } as unknown as Payload
+  const result = await runCoffeeskladStatusSync(payload, {
+    acquireLock: async () => null,
+    importCatalog: async () => {
+      imports++
+      return { createdProducts: 0, updatedProducts: 0, addedVariants: 0, conflicts: [] }
+    },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.skipped, true)
+  assert.equal(result.reason, "Синхронизация уже выполняется")
+  assert.equal(imports, 0)
+})
+
+test("status worker releases the lock after a successful pass", async (t) => {
+  useCoffeeskladFixture(t)
+  let releases = 0
+  const payload = { find: async () => ({ docs: [] }) } as unknown as Payload
+  const result = await runCoffeeskladStatusSync(payload, {
+    acquireLock: async () => ({ release: async () => { releases++ } }),
+    importCatalog: async () => ({ createdProducts: 0, updatedProducts: 0, addedVariants: 0, conflicts: [] }),
+  })
+  assert.equal(result.ok, true)
+  assert.equal(releases, 1)
+})
+
+test("status worker releases the lock when catalog import fails", async (t) => {
+  useCoffeeskladFixture(t)
+  let releases = 0
+  const payload = { find: async () => ({ docs: [] }) } as unknown as Payload
+  const result = await runCoffeeskladStatusSync(payload, {
+    acquireLock: async () => ({ release: async () => { releases++ } }),
+    importCatalog: async () => { throw new Error("import failed") },
+  })
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.errors, ["import failed"])
+  assert.equal(releases, 1)
 })

@@ -12,6 +12,10 @@ import type { Payload } from "payload"
 import { importCoffeeskladCatalog, type CatalogImportResult } from "./catalog-import"
 import type { CoffeeskladCatalogItem } from "./catalog-model"
 import { getCoffeeskladConfig, isCoffeeskladReady } from "./config"
+import {
+  acquireCoffeeskladSyncLock,
+  type CoffeeskladSyncLock,
+} from "./sync-lock"
 
 // Статус заказа в КофеСклад → статус заказа на сайте
 const ORDER_STATUS_MAP: Record<string, string> = {
@@ -28,6 +32,7 @@ type CatalogItem = CoffeeskladCatalogItem & { stock: number }
 
 interface CoffeeskladStatusSyncDependencies {
   importCatalog?: (payload: Payload, items: CoffeeskladCatalogItem[]) => Promise<CatalogImportResult>
+  acquireLock?: () => Promise<CoffeeskladSyncLock | null>
 }
 
 interface CoffeeskladOrderStatus {
@@ -52,13 +57,8 @@ export interface CoffeeskladStatusSyncResult {
   errors: string[]
 }
 
-export async function runCoffeeskladStatusSync(
-  payload: Payload,
-  dependencies: CoffeeskladStatusSyncDependencies = {},
-): Promise<CoffeeskladStatusSyncResult> {
-  const importCatalog = dependencies.importCatalog || importCoffeeskladCatalog
-  const config = getCoffeeskladConfig()
-  const result: CoffeeskladStatusSyncResult = {
+function emptyCoffeeskladStatusSyncResult(): CoffeeskladStatusSyncResult {
+  return {
     ok: true,
     pricesUpdated: 0,
     availabilityUpdated: 0,
@@ -69,6 +69,36 @@ export async function runCoffeeskladStatusSync(
     addedVariants: 0,
     errors: [],
   }
+}
+
+export async function runCoffeeskladStatusSync(
+  payload: Payload,
+  dependencies: CoffeeskladStatusSyncDependencies = {},
+): Promise<CoffeeskladStatusSyncResult> {
+  const acquireLock = dependencies.acquireLock || acquireCoffeeskladSyncLock
+  const lock = await acquireLock()
+  if (!lock) {
+    return {
+      ...emptyCoffeeskladStatusSyncResult(),
+      skipped: true,
+      reason: "Синхронизация уже выполняется",
+    }
+  }
+
+  try {
+    return await runCoffeeskladStatusSyncLocked(payload, dependencies)
+  } finally {
+    await lock.release()
+  }
+}
+
+async function runCoffeeskladStatusSyncLocked(
+  payload: Payload,
+  dependencies: CoffeeskladStatusSyncDependencies,
+): Promise<CoffeeskladStatusSyncResult> {
+  const importCatalog = dependencies.importCatalog || importCoffeeskladCatalog
+  const config = getCoffeeskladConfig()
+  const result = emptyCoffeeskladStatusSyncResult()
 
   if (!isCoffeeskladReady(config)) {
     return { ...result, skipped: true, reason: "COFFESKLAD не настроен" }
