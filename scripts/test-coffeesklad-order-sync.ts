@@ -23,6 +23,8 @@ const order570 = {
   customerType: "business",
   companyName: "Тестовый покупатель",
   status: "new",
+  total: 12024,
+  deliveryCost: 0,
   items: [
     {
       productId: 1,

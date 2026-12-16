@@ -9,6 +9,8 @@
 //    настройки КофеСклад статусы заказов на сайте задаёт МойСклад.
 
 import type { Payload } from "payload"
+import { importCoffeeskladCatalog, type CatalogImportResult } from "./catalog-import"
+import type { CoffeeskladCatalogItem } from "./catalog-model"
 import { getCoffeeskladConfig, isCoffeeskladReady } from "./config"
 
 // Статус заказа в КофеСклад → статус заказа на сайте
@@ -22,12 +24,10 @@ const ORDER_STATUS_MAP: Record<string, string> = {
   cancelled: "cancelled",
 }
 
-interface CatalogItem {
-  id: number
-  name: string
-  barcode: string | null
-  price: number | null
-  stock: number
+type CatalogItem = CoffeeskladCatalogItem & { stock: number }
+
+interface CoffeeskladStatusSyncDependencies {
+  importCatalog?: (payload: Payload, items: CoffeeskladCatalogItem[]) => Promise<CatalogImportResult>
 }
 
 interface CoffeeskladOrderStatus {
@@ -46,10 +46,17 @@ export interface CoffeeskladStatusSyncResult {
   availabilityUpdated: number
   visibilityUpdated: number
   orderStatusesUpdated: number
+  createdProducts: number
+  updatedProducts: number
+  addedVariants: number
   errors: string[]
 }
 
-export async function runCoffeeskladStatusSync(payload: Payload): Promise<CoffeeskladStatusSyncResult> {
+export async function runCoffeeskladStatusSync(
+  payload: Payload,
+  dependencies: CoffeeskladStatusSyncDependencies = {},
+): Promise<CoffeeskladStatusSyncResult> {
+  const importCatalog = dependencies.importCatalog || importCoffeeskladCatalog
   const config = getCoffeeskladConfig()
   const result: CoffeeskladStatusSyncResult = {
     ok: true,
@@ -57,6 +64,9 @@ export async function runCoffeeskladStatusSync(payload: Payload): Promise<Coffee
     availabilityUpdated: 0,
     visibilityUpdated: 0,
     orderStatusesUpdated: 0,
+    createdProducts: 0,
+    updatedProducts: 0,
+    addedVariants: 0,
     errors: [],
   }
 
@@ -66,13 +76,23 @@ export async function runCoffeeskladStatusSync(payload: Payload): Promise<Coffee
 
   const headers = { "x-api-key": config.apiKey }
 
-  // ---------- 1. цены и наличие ----------
+  // ---------- 1. скрытые товары, новые фасовки, цены и наличие ----------
   try {
     const res = await fetch(`${config.baseUrl}/api/public/catalog`, { headers, signal: AbortSignal.timeout(20000) })
     if (!res.ok) throw new Error(`catalog: HTTP ${res.status}`)
     const { items } = await res.json() as { items: CatalogItem[] }
+    const imported = await importCatalog(payload, items)
+    result.createdProducts = imported.createdProducts
+    result.updatedProducts = imported.updatedProducts
+    result.addedVariants = imported.addedVariants
+    if (imported.conflicts.length) {
+      result.errors.push(...imported.conflicts)
+      return { ...result, ok: false }
+    }
     const byBarcode = new Map(items.filter((i) => i.barcode).map((i) => [i.barcode!, i]))
 
+    // Перечитываем товары после импорта, чтобы обновить цены новых черновиков
+    // в том же проходе и не смешивать два алгоритма при конфликтных связях.
     const products = await payload.find({
       collection: "products",
       limit: 1000,
