@@ -1,3 +1,5 @@
+import type { CatalogTaxonomy } from "./catalog-taxonomy"
+
 export interface CoffeeskladCatalogItem {
   id: number
   name: string
@@ -5,6 +7,7 @@ export interface CoffeeskladCatalogItem {
   price: number | null
   base_name?: string | null
   pack_weight_kg?: number | null
+  group_id?: number | null
   group_name?: string | null
 }
 
@@ -23,9 +26,11 @@ export interface CatalogVariant {
 export interface CatalogProduct {
   name: string
   slug: string
-  typeSlug: "coffee" | "tea" | "equipment"
+  typeGroupId: number
+  typeSlug: string
   typeName: string
   detailsSchema: "coffee" | "tea" | "generic"
+  categoryGroupId: number
   categoryName: string
   variants: CatalogVariant[]
 }
@@ -50,7 +55,7 @@ export interface MergeVariantsResult {
 const TRANSLIT: Record<string, string> = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i",
   й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t",
-  у: "u", ф: "f", х: "h", ц: "c", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "",
+  у: "u", ф: "f", х: "kh", ц: "c", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "",
   э: "e", ю: "yu", я: "ya", "№": "o",
 }
 
@@ -72,11 +77,13 @@ const normalizeBarcode = (value: unknown) => String(value || "").trim()
 const slugify = (value: string) => value.toLowerCase().split("").map((char) => TRANSLIT[char] ?? char).join("")
   .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "item"
 const weightLabel = (kg: number | null | undefined) => kg == null ? "шт" : kg >= 1 && Number.isInteger(kg) ? `${kg} кг` : `${Math.round(kg * 1000)} г`
-const capitalize = (value: string) => value ? value[0].toUpperCase() + value.slice(1) : value
 
 export const slugifyCategory = (value: string) => slugify(value)
 
-export function buildCatalogProducts(items: CoffeeskladCatalogItem[]): CatalogProduct[] {
+export function buildCatalogProducts(
+  items: CoffeeskladCatalogItem[],
+  taxonomyByItemId: ReadonlyMap<number, CatalogTaxonomy>,
+): CatalogProduct[] {
   const barcodeOwners = new Map<string, string>()
   for (const item of items) {
     const barcode = normalizeBarcode(item.barcode)
@@ -89,13 +96,9 @@ export function buildCatalogProducts(items: CoffeeskladCatalogItem[]): CatalogPr
   const products = new Map<string, CatalogProduct & { variantMap: Map<string, CatalogVariant & { hasGround?: boolean }> }>()
   for (const item of items) {
     const barcode = normalizeBarcode(item.barcode)
-    if (!barcode) continue
-    const parts = String(item.group_name || "").split("/").map((part) => part.trim()).filter(Boolean)
-    const groupType = (parts[0] || "").toLowerCase()
-    const typeSlug = groupType === "кофе" ? "coffee" : groupType === "чай" ? "tea" : "equipment"
-    const typeName = typeSlug === "coffee" ? "Кофе" : typeSlug === "tea" ? "Чай" : "Оборудование и аксессуары"
-    const detailsSchema = typeSlug === "coffee" ? "coffee" : typeSlug === "tea" ? "tea" : "generic"
-    const categoryName = capitalize(parts[1] || parts[0] || "Прочее")
+    const taxonomy = taxonomyByItemId.get(item.id)
+    if (!barcode || !taxonomy) continue
+    const { typeGroupId, typeName, typeSlug, detailsSchema, categoryGroupId, categoryName } = taxonomy
     let name: string
     let weightGrams: number | undefined
     let isGround = false
@@ -108,18 +111,24 @@ export function buildCatalogProducts(items: CoffeeskladCatalogItem[]): CatalogPr
       name = match && item.pack_weight_kg ? match[1].trim() : item.name
       weightGrams = match && item.pack_weight_kg ? Math.round(item.pack_weight_kg * 1000) : undefined
     }
-    const key = `${typeSlug}|${categoryName}|${name}`
+    const key = `${typeGroupId}|${categoryGroupId}|${name}`
     if (!products.has(key)) {
       const baseSlug = SLUG_OVERRIDES.get(name) || slugify(name)
       const slug = [...products.values()].some((product) => product.slug === baseSlug)
         ? `${baseSlug}-${slugifyCategory(categoryName)}`
         : baseSlug
-      products.set(key, { name, slug, typeSlug, typeName, detailsSchema, categoryName, variants: [], variantMap: new Map() })
+      products.set(key, {
+        name, slug, typeGroupId, typeSlug, typeName, detailsSchema,
+        categoryGroupId, categoryName, variants: [], variantMap: new Map(),
+      })
     }
     const product = products.get(key)!
     const variantName = weightGrams == null ? "шт" : weightLabel(item.pack_weight_kg)
     if (!product.variantMap.has(variantName)) {
-      product.variantMap.set(variantName, { name: variantName, weightGrams, price: 0, isAvailable: false, grindOptions: typeSlug === "coffee" ? ["beans"] : [] })
+      product.variantMap.set(variantName, {
+        name: variantName, weightGrams, price: 0, isAvailable: false,
+        grindOptions: detailsSchema === "coffee" ? ["beans"] : [],
+      })
     }
     const variant = product.variantMap.get(variantName)!
     if (isGround) {
@@ -131,12 +140,17 @@ export function buildCatalogProducts(items: CoffeeskladCatalogItem[]): CatalogPr
       if (item.price != null) variant.price = item.price
     }
     variant.isAvailable = variant.price > 0
-    if (typeSlug === "coffee") variant.grindOptions = variant.hasGround ? ["beans", "ground"] : ["beans"]
+    if (detailsSchema === "coffee") variant.grindOptions = variant.hasGround ? ["beans", "ground"] : ["beans"]
   }
 
   return [...products.values()].map(({ variantMap, ...product }) => ({
     ...product,
-    variants: [...variantMap.values()].sort((a, b) => (b.weightGrams || 0) - (a.weightGrams || 0)).map(({ hasGround: _hasGround, ...variant }) => variant),
+    variants: [...variantMap.values()]
+      .sort((a, b) => (b.weightGrams || 0) - (a.weightGrams || 0))
+      .map(({ hasGround, ...variant }) => {
+        void hasGround
+        return variant
+      }),
   }))
 }
 

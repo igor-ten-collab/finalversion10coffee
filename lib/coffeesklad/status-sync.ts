@@ -9,8 +9,9 @@
 //    настройки КофеСклад статусы заказов на сайте задаёт МойСклад.
 
 import type { Payload } from "payload"
-import { importCoffeeskladCatalog, type CatalogImportResult } from "./catalog-import"
+import { importCoffeeskladCatalog, type CatalogImportOptions, type CatalogImportResult } from "./catalog-import"
 import type { CoffeeskladCatalogItem } from "./catalog-model"
+import type { CoffeeskladCatalogGroup } from "./catalog-taxonomy"
 import { getCoffeeskladConfig, isCoffeeskladReady } from "./config"
 import {
   acquireCoffeeskladSyncLock,
@@ -31,7 +32,12 @@ const ORDER_STATUS_MAP: Record<string, string> = {
 type CatalogItem = CoffeeskladCatalogItem & { stock: number }
 
 interface CoffeeskladStatusSyncDependencies {
-  importCatalog?: (payload: Payload, items: CoffeeskladCatalogItem[]) => Promise<CatalogImportResult>
+  importCatalog?: (
+    payload: Payload,
+    items: CoffeeskladCatalogItem[],
+    groups: CoffeeskladCatalogGroup[],
+    options?: CatalogImportOptions,
+  ) => Promise<CatalogImportResult>
   acquireLock?: () => Promise<CoffeeskladSyncLock | null>
 }
 
@@ -54,6 +60,12 @@ export interface CoffeeskladStatusSyncResult {
   createdProducts: number
   updatedProducts: number
   addedVariants: number
+  createdTypes: number
+  updatedTypes: number
+  createdCategories: number
+  updatedCategories: number
+  movedProducts: number
+  warnings: string[]
   errors: string[]
 }
 
@@ -67,6 +79,12 @@ function emptyCoffeeskladStatusSyncResult(): CoffeeskladStatusSyncResult {
     createdProducts: 0,
     updatedProducts: 0,
     addedVariants: 0,
+    createdTypes: 0,
+    updatedTypes: 0,
+    createdCategories: 0,
+    updatedCategories: 0,
+    movedProducts: 0,
+    warnings: [],
     errors: [],
   }
 }
@@ -106,15 +124,27 @@ async function runCoffeeskladStatusSyncLocked(
 
   const headers = { "x-api-key": config.apiKey }
 
-  // ---------- 1. скрытые товары, новые фасовки, цены и наличие ----------
+  // ---------- 1. таксономия, скрытые товары, фасовки, цены и наличие ----------
   try {
-    const res = await fetch(`${config.baseUrl}/api/public/catalog`, { headers, signal: AbortSignal.timeout(20000) })
-    if (!res.ok) throw new Error(`catalog: HTTP ${res.status}`)
-    const { items } = await res.json() as { items: CatalogItem[] }
-    const imported = await importCatalog(payload, items)
+    const res = await fetch(`${config.baseUrl}/api/public/catalog-sync`, {
+      headers,
+      signal: AbortSignal.timeout(20000),
+    })
+    if (!res.ok) throw new Error(`catalog-sync: HTTP ${res.status}`)
+    const { groups, items } = await res.json() as {
+      groups: CoffeeskladCatalogGroup[]
+      items: CatalogItem[]
+    }
+    const imported = await importCatalog(payload, items, groups)
     result.createdProducts = imported.createdProducts
     result.updatedProducts = imported.updatedProducts
     result.addedVariants = imported.addedVariants
+    result.createdTypes = imported.createdTypes
+    result.updatedTypes = imported.updatedTypes
+    result.createdCategories = imported.createdCategories
+    result.updatedCategories = imported.updatedCategories
+    result.movedProducts = imported.movedProducts
+    result.warnings = imported.warnings
     if (imported.conflicts.length) {
       result.errors.push(...imported.conflicts)
       return { ...result, ok: false }

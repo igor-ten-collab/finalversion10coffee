@@ -46,6 +46,17 @@ export const Categories: CollectionConfig = {
       },
     },
     {
+      name: "coffeeskladGroupId",
+      type: "number",
+      label: "ID группы в КофеСкладе",
+      unique: true,
+      admin: {
+        position: "sidebar",
+        readOnly: true,
+        description: "Служебная связь с item_groups.id. Заполняется только синхронизацией.",
+      },
+    },
+    {
       name: "productTypeRef",
       type: "relationship",
       label: "Тип товара",

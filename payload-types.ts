@@ -237,6 +237,10 @@ export interface Order {
    * Служебное поле: хэш состава заказа на момент успешной выгрузки в МойСклад.
    */
   moyskladSyncedHash?: string | null;
+  coffeeskladSyncStatus?: ('pending' | 'synced' | 'error' | 'disabled') | null;
+  coffeeskladOrderNumber?: string | null;
+  coffeeskladSyncedAt?: string | null;
+  coffeeskladSyncError?: string | null;
   /**
    * Генерируется автоматически
    */
@@ -515,6 +519,10 @@ export interface Product {
     name: string;
     sku?: string | null;
     /**
+     * Штрихкод КофеСклад для молотого варианта этой фасовки. В sku — штрихкод зернового.
+     */
+    skuGround?: string | null;
+    /**
      * ID модификации, товара или услуги, который уйдет в заказ МойСклад.
      */
     moyskladId?: string | null;
@@ -610,6 +618,10 @@ export interface ProductType {
    */
   moyskladId?: string | null;
   /**
+   * Служебная связь с item_groups.id. Заполняется только синхронизацией.
+   */
+  coffeeskladGroupId?: number | null;
+  /**
    * На фронте иконка выводится размером 14x14 px
    */
   icon?: (number | null) | Media;
@@ -689,6 +701,10 @@ export interface Category {
    * Используется для сопоставления категории сайта с productfolder в МойСклад.
    */
   moyskladId?: string | null;
+  /**
+   * Служебная связь с item_groups.id. Заполняется только синхронизацией.
+   */
+  coffeeskladGroupId?: number | null;
   /**
    * Основной тип для вкладок каталога.
    */
@@ -1288,6 +1304,10 @@ export interface OrdersSelect<T extends boolean = true> {
   moyskladSyncedAt?: T;
   moyskladSyncError?: T;
   moyskladSyncedHash?: T;
+  coffeeskladSyncStatus?: T;
+  coffeeskladOrderNumber?: T;
+  coffeeskladSyncedAt?: T;
+  coffeeskladSyncError?: T;
   orderId?: T;
   status?: T;
   client?: T;
@@ -1521,6 +1541,7 @@ export interface ProductTypesSelect<T extends boolean = true> {
   name?: T;
   slug?: T;
   moyskladId?: T;
+  coffeeskladGroupId?: T;
   icon?: T;
   detailsSchema?: T;
   sortOrder?: T;
@@ -1563,6 +1584,7 @@ export interface ProductsSelect<T extends boolean = true> {
     | {
         name?: T;
         sku?: T;
+        skuGround?: T;
         moyskladId?: T;
         moyskladType?: T;
         price?: T;
@@ -1638,6 +1660,7 @@ export interface CategoriesSelect<T extends boolean = true> {
   name?: T;
   slug?: T;
   moyskladId?: T;
+  coffeeskladGroupId?: T;
   productTypeRef?: T;
   image?: T;
   parent?: T;

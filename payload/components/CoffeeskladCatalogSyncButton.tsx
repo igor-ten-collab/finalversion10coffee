@@ -12,6 +12,12 @@ interface SyncResponse {
   addedVariants?: number
   pricesUpdated?: number
   availabilityUpdated?: number
+  createdTypes?: number
+  updatedTypes?: number
+  createdCategories?: number
+  updatedCategories?: number
+  movedProducts?: number
+  warnings?: string[]
   errors?: string[]
 }
 
@@ -93,18 +99,33 @@ export default function CoffeeskladCatalogSyncButton() {
             <div>{busy ? "Синхронизация уже выполняется" : result.reason || "Синхронизация пропущена"}</div>
           ) : (
             <div>
-              {succeeded ? "Готово" : "Синхронизация завершилась с ошибками"}:
-              {" "}создано товаров {result.createdProducts || 0},
-              {" "}обновлено товаров {result.updatedProducts || 0},
-              {" "}добавлено фасовок {result.addedVariants || 0},
-              {" "}обновлено цен {result.pricesUpdated || 0},
-              {" "}обновлено доступностей {result.availabilityUpdated || 0}.
+              <div>
+                {succeeded ? "Готово" : "Синхронизация завершилась с ошибками"}:
+                {" "}создано товаров {result.createdProducts || 0},
+                {" "}обновлено товаров {result.updatedProducts || 0},
+                {" "}добавлено фасовок {result.addedVariants || 0},
+                {" "}обновлено цен {result.pricesUpdated || 0},
+                {" "}обновлено доступностей {result.availabilityUpdated || 0}.
+              </div>
+              <div style={{ marginTop: "6px" }}>
+                типы: создано {result.createdTypes || 0}, обновлено {result.updatedTypes || 0};
+                категории: создано {result.createdCategories || 0}, обновлено {result.updatedCategories || 0};
+                перемещено товаров {result.movedProducts || 0}.
+              </div>
             </div>
           )}
           {(result.errors?.length || 0) > 0 && (
             <ul style={{ margin: "8px 0 0", paddingLeft: "20px" }}>
               {result.errors?.map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}
             </ul>
+          )}
+          {(result.warnings?.length || 0) > 0 && (
+            <div style={{ marginTop: "10px", color: "#92400e" }}>
+              <strong>Предупреждения</strong>
+              <ul style={{ margin: "6px 0 0", paddingLeft: "20px" }}>
+                {result.warnings?.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}
+              </ul>
+            </div>
           )}
         </div>
       )}

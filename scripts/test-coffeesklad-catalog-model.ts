@@ -1,6 +1,23 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { buildCatalogProducts, mergeCatalogVariants } from "../lib/coffeesklad/catalog-model"
+import { resolveCatalogTaxonomy } from "../lib/coffeesklad/catalog-taxonomy"
+
+const modelGroups = [
+  { id: 6, name: "Кофе", parent_id: null, path: "Кофе" },
+  { id: 14, name: "Эспрессо", parent_id: 6, path: "Кофе/Эспрессо" },
+  { id: 7, name: "Кофе для Фильтра", parent_id: 6, path: "Кофе/Кофе для Фильтра" },
+  { id: 84, name: "Дрип Кофе", parent_id: 6, path: "Кофе/Дрип Кофе" },
+  { id: 47, name: "Химия", parent_id: null, path: "Химия" },
+  { id: 48, name: "для кофемашины", parent_id: 47, path: "Химия/для кофемашины" },
+  { id: 49, name: "Эспрессо", parent_id: 47, path: "Химия/Эспрессо" },
+]
+
+function buildFromModelItems(items: Parameters<typeof resolveCatalogTaxonomy>[0]) {
+  const resolved = resolveCatalogTaxonomy(items, modelGroups)
+  assert.deepEqual(resolved.conflicts, [])
+  return buildCatalogProducts(items, resolved.byItemId)
+}
 
 const coffee = (overrides = {}) => ({
   id: 1,
@@ -9,12 +26,13 @@ const coffee = (overrides = {}) => ({
   price: 2500,
   base_name: "Brazil (базовый)",
   pack_weight_kg: 1,
+  group_id: 14,
   group_name: "Кофе/Эспрессо",
   ...overrides,
 })
 
 test("groups bean and ground barcodes into one site variant", () => {
-  const result = buildCatalogProducts([
+  const result = buildFromModelItems([
     coffee(),
     coffee({ id: 2, name: "Brazil 1 кг молотый", barcode: "4600000000024" }),
   ])
@@ -32,9 +50,9 @@ test("groups bean and ground barcodes into one site variant", () => {
 })
 
 test("keeps filter coffee and drip coffee with the same base name in separate products", () => {
-  const result = buildCatalogProducts([
-    coffee({ id: 1, name: "Kenya Moigitu 250 г", base_name: "Kenya Moigitu (базовый)", pack_weight_kg: 0.25, barcode: "FILTER-250", group_name: "Кофе/Кофе для Фильтра" }),
-    coffee({ id: 2, name: "Kenya Moigitu дрип-кофе (пачка 8шт)", base_name: "Kenya Moigitu (базовый)", pack_weight_kg: 0.12, barcode: "DRIP-8", group_name: "Кофе/Дрип Кофе" }),
+  const result = buildFromModelItems([
+    coffee({ id: 1, name: "Kenya Moigitu 250 г", base_name: "Kenya Moigitu (базовый)", pack_weight_kg: 0.25, barcode: "FILTER-250", group_id: 7, group_name: "Кофе/Кофе для Фильтра" }),
+    coffee({ id: 2, name: "Kenya Moigitu дрип-кофе (пачка 8шт)", base_name: "Kenya Moigitu (базовый)", pack_weight_kg: 0.12, barcode: "DRIP-8", group_id: 84, group_name: "Кофе/Дрип Кофе" }),
   ])
   assert.equal(result.length, 2)
   assert.deepEqual(result.map((product) => product.categoryName), ["Кофе для Фильтра", "Дрип Кофе"])
@@ -43,16 +61,35 @@ test("keeps filter coffee and drip coffee with the same base name in separate pr
   assert.equal(result[1].variants[0].sku, "DRIP-8")
 })
 
+test("keeps identical names and categories under different roots separate", () => {
+  const result = buildFromModelItems([
+    coffee(),
+    coffee({ id: 2, barcode: "4600000000093", group_id: 49, group_name: "Химия/Эспрессо" }),
+  ])
+  assert.equal(result.length, 2)
+  assert.deepEqual(result.map((product) => product.typeGroupId), [6, 47])
+  assert.deepEqual(result.map((product) => product.detailsSchema), ["coffee", "generic"])
+  assert.ok(result.every((product) => product.typeSlug !== "equipment"))
+})
+
+test("uses stable group IDs instead of the denormalized path", () => {
+  const result = buildFromModelItems([coffee({ group_name: "Устаревший/Путь" })])
+  assert.equal(result[0].typeGroupId, 6)
+  assert.equal(result[0].categoryGroupId, 14)
+  assert.equal(result[0].typeName, "Кофе")
+  assert.equal(result[0].categoryName, "Эспрессо")
+})
+
 test("rejects duplicate incoming barcodes before any write", () => {
   assert.throws(
-    () => buildCatalogProducts([coffee(), coffee({ id: 2, name: "Other 1 кг" })]),
+    () => buildFromModelItems([coffee(), coffee({ id: 2, name: "Other 1 кг" })]),
     /Дубликат штрихкода 4600000000017/,
   )
 })
 
 test("adds a genuinely new weight and never falls back to the first variant", () => {
   const existing = [{ id: "row-1", name: "1 кг", weightGrams: 1000, sku: "OLD-1KG", price: 10, shippingWeightGrams: 1100 }]
-  const incoming = buildCatalogProducts([
+  const incoming = buildFromModelItems([
     coffee({ pack_weight_kg: 0.25, name: "Brazil 250 г" }),
   ])[0].variants
   const result = mergeCatalogVariants(existing, incoming)
@@ -66,7 +103,7 @@ test("adds a genuinely new weight and never falls back to the first variant", ()
 })
 
 test("reports ambiguous existing barcode links without changing variants", () => {
-  const incoming = buildCatalogProducts([coffee()])[0].variants
+  const incoming = buildFromModelItems([coffee()])[0].variants
   const existing = [
     { id: "a", name: "1 кг", weightGrams: 1000, sku: "4600000000017" },
     { id: "b", name: "250 г", weightGrams: 250, skuGround: "4600000000017" },
@@ -78,7 +115,7 @@ test("reports ambiguous existing barcode links without changing variants", () =>
 })
 
 test("accepts legacy bean and ground rows of one package without reidentifying either row", () => {
-  const incoming = buildCatalogProducts([
+  const incoming = buildFromModelItems([
     coffee(),
     coffee({ id: 2, name: "Brazil 1 кг молотый", barcode: "4600000000024" }),
   ])[0].variants
@@ -97,7 +134,7 @@ test("accepts legacy bean and ground rows of one package without reidentifying e
 })
 
 test("fills only a missing ground barcode on the legacy bean row", () => {
-  const incoming = buildCatalogProducts([
+  const incoming = buildFromModelItems([
     coffee(),
     coffee({ id: 2, name: "Brazil 1 кг молотый", barcode: "4600000000024" }),
   ])[0].variants
@@ -115,9 +152,9 @@ test("fills only a missing ground barcode on the legacy bean row", () => {
 })
 
 test("does not erase an existing weight when the incoming item has no weight", () => {
-  const incoming = buildCatalogProducts([{
+  const incoming = buildFromModelItems([{
     id: 1, name: "COFFEE WASHER 1кг.", barcode: "4600000000017", price: 2500,
-    pack_weight_kg: null, group_name: "Оборудование/Химия",
+    pack_weight_kg: null, group_id: 48, group_name: "Оборудование/Химия",
   }])[0].variants
   const existing = [{ id: "row-1", name: "1 шт", weightGrams: 1000, sku: "4600000000017", grindOptions: [] }]
   const result = mergeCatalogVariants(existing, incoming)
@@ -127,8 +164,8 @@ test("does not erase an existing weight when the incoming item has no weight", (
 })
 
 test("does not change existing weight or grind options as a synchronization side effect", () => {
-  const incoming = buildCatalogProducts([coffee({
-    name: "Colombia Popayan дрип-кофе (пачка 8шт)", pack_weight_kg: 0.12,
+  const incoming = buildFromModelItems([coffee({
+    name: "Colombia Popayan дрип-кофе (пачка 8шт)", pack_weight_kg: 0.12, group_id: 84,
   })])[0].variants
   const existing = [{ id: "drip-row", name: "1 шт", weightGrams: null, sku: "4600000000017", grindOptions: [] }]
   const result = mergeCatalogVariants(existing, incoming)
