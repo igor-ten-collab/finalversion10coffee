@@ -39,6 +39,7 @@ import * as migration_20260902_170000_product_brewing_guide_selection from './20
 import * as migration_20261110_120000_coffeesklad_integration from './20261110_120000_coffeesklad_integration.ts';
 import * as migration_20261128_120000_contact_requests from './20261128_120000_contact_requests.ts';
 import * as migration_20261217_120000_coffeesklad_taxonomy from './20261217_120000_coffeesklad_taxonomy.ts';
+import * as migration_20261218_010000_payload_3_97_update from './20261218_010000_payload_3_97_update.ts';
 
 export const migrations = [
   {
@@ -245,5 +246,10 @@ export const migrations = [
     up: migration_20261217_120000_coffeesklad_taxonomy.up,
     down: migration_20261217_120000_coffeesklad_taxonomy.down,
     name: '20261217_120000_coffeesklad_taxonomy'
+  },
+  {
+    up: migration_20261218_010000_payload_3_97_update.up,
+    down: migration_20261218_010000_payload_3_97_update.down,
+    name: '20261218_010000_payload_3_97_update'
   },
 ];

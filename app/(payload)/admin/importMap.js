@@ -2,7 +2,7 @@ import { default as default_2c0fc6b26878d090320397abae54b471 } from '../../../pa
 import { default as default_6a204e64c523e2c273ea9d9429f83351 } from '../../../payload/components/MoyskladOrderLinkRepair'
 import { default as default_85e396daa2ab3886aa9428cc84e9471e } from '../../../payload/components/OrderClientCompanyField'
 import { default as default_0f3c28c0f569dde18fb1427e58cc1418 } from '../../../payload/components/OrderItemProductPicker'
-import { default as default_0ef052de648d309538212e8af9eb37d1 } from '../../../payload/components/CoffeeskladOrderSyncButton'
+import { default as default_bb50e4f60d66f5ffad20bad51dd0d1de } from '../../../payload/components/CoffeeskladOrderSyncButton'
 import { default as default_a7a591272d1175fa6786d0420d4a2476 } from '../../../payload/components/IssuePromoButton'
 import { default as default_2b51eb54bf9dc710843a5d5856532549 } from '../../../payload/components/FavoritesAnalyticsDashboard'
 import { default as default_f968dbdc919ca4a487572670a38751cb } from '../../../payload/components/SlugField'
@@ -32,15 +32,15 @@ import { StrikethroughFeatureClient as StrikethroughFeatureClient_e70f5e05f09f93
 import { UnderlineFeatureClient as UnderlineFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
 import { BoldFeatureClient as BoldFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
 import { ItalicFeatureClient as ItalicFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
-import { TableFeatureClient as TableFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
-import { default as default_6e6a3ba665b4a0e4a4c9d853e6fe8fe4 } from '../../../payload/components/CoffeeskladCatalogSyncButton'
+import { default as default_35b37960293557579f62125abdcf1bcc } from '../../../payload/components/CoffeeskladCatalogSyncButton'
 import { default as default_bb3957fe0f89fddca7438d012e6e1646 } from '../../../payload/components/ProductReviewsModeration'
+import { TableFeatureClient as TableFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
 import { default as default_bb5c2a1d9815ba92c6167893b39ae62b } from '../../../payload/components/ShopPopupPreview'
 import { default as default_4bd8892890b2a647aff2de4939975e0c } from '../../../payload/components/ShopTickerPreview'
 import { default as default_d0aaeb6a5f0fcf9e8d48f7e71fb582f6 } from '../../../payload/components/AdminWorkspaceSwitcher'
 import { default as default_c463efc4ecef0c45aeb8ffabbb51cf57 } from '../../../payload/components/BusinessDashboard'
-import { S3ClientUploadHandler as S3ClientUploadHandler_f97aa6c64367fa259c5bc0567239ef24 } from '@payloadcms/storage-s3/client'
 import { CollectionCards as CollectionCards_f9c02e79a4aed9a3924487c0cd4cafb1 } from '@payloadcms/next/rsc'
+import { S3ClientUploadHandler as S3ClientUploadHandler_f97aa6c64367fa259c5bc0567239ef24 } from '@payloadcms/storage-s3/client'
 
 /** @type import('payload').ImportMap */
 export const importMap = {
@@ -48,7 +48,7 @@ export const importMap = {
   "/payload/components/MoyskladOrderLinkRepair#default": default_6a204e64c523e2c273ea9d9429f83351,
   "/payload/components/OrderClientCompanyField#default": default_85e396daa2ab3886aa9428cc84e9471e,
   "/payload/components/OrderItemProductPicker#default": default_0f3c28c0f569dde18fb1427e58cc1418,
-  "/payload/components/CoffeeskladOrderSyncButton#default": default_0ef052de648d309538212e8af9eb37d1,
+  "/payload/components/CoffeeskladOrderSyncButton#default": default_bb50e4f60d66f5ffad20bad51dd0d1de,
   "/payload/components/IssuePromoButton#default": default_a7a591272d1175fa6786d0420d4a2476,
   "/payload/components/FavoritesAnalyticsDashboard#default": default_2b51eb54bf9dc710843a5d5856532549,
   "/payload/components/SlugField#default": default_f968dbdc919ca4a487572670a38751cb,
@@ -78,13 +78,13 @@ export const importMap = {
   "@payloadcms/richtext-lexical/client#UnderlineFeatureClient": UnderlineFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
   "@payloadcms/richtext-lexical/client#BoldFeatureClient": BoldFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
   "@payloadcms/richtext-lexical/client#ItalicFeatureClient": ItalicFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
-  "@payloadcms/richtext-lexical/client#TableFeatureClient": TableFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
-  "/payload/components/CoffeeskladCatalogSyncButton#default": default_6e6a3ba665b4a0e4a4c9d853e6fe8fe4,
+  "/payload/components/CoffeeskladCatalogSyncButton#default": default_35b37960293557579f62125abdcf1bcc,
   "/payload/components/ProductReviewsModeration#default": default_bb3957fe0f89fddca7438d012e6e1646,
+  "@payloadcms/richtext-lexical/client#TableFeatureClient": TableFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
   "/payload/components/ShopPopupPreview#default": default_bb5c2a1d9815ba92c6167893b39ae62b,
   "/payload/components/ShopTickerPreview#default": default_4bd8892890b2a647aff2de4939975e0c,
   "/payload/components/AdminWorkspaceSwitcher#default": default_d0aaeb6a5f0fcf9e8d48f7e71fb582f6,
   "/payload/components/BusinessDashboard#default": default_c463efc4ecef0c45aeb8ffabbb51cf57,
-  "@payloadcms/storage-s3/client#S3ClientUploadHandler": S3ClientUploadHandler_f97aa6c64367fa259c5bc0567239ef24,
-  "@payloadcms/next/rsc#CollectionCards": CollectionCards_f9c02e79a4aed9a3924487c0cd4cafb1
+  "@payloadcms/next/rsc#CollectionCards": CollectionCards_f9c02e79a4aed9a3924487c0cd4cafb1,
+  "@payloadcms/storage-s3/client#S3ClientUploadHandler": S3ClientUploadHandler_f97aa6c64367fa259c5bc0567239ef24
 }
