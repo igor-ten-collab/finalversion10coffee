@@ -18,6 +18,9 @@ if (!payloadSecret) throw new Error("PAYLOAD_SECRET is required")
 export default buildConfig({
   secret: payloadSecret,
   collections: [],
+  typescript: {
+    autoGenerate: false,
+  },
   db: postgresAdapter({
     pool: { connectionString: databaseUrl },
     push: false,

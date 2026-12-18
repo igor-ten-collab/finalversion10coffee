@@ -11,10 +11,16 @@ const migrationConfig = path.resolve("payload.migrations.config.ts")
 const windowsUserInfoWorkaround = path.resolve("scripts/os-userinfo-workaround.cjs")
 const command = process.argv[2] || "migrate"
 
-// Payload discovers migration files dynamically. Register tsx at the process
-// level so production Node versions that do not natively load `.ts` files can
-// import them as well as the main migration config.
-const result = spawnSync(process.execPath, ["--require", windowsUserInfoWorkaround, "--import", "tsx", payloadCLI, command], {
+// Node 22 loads the migration config and migration files with native type
+// stripping. Payload must not register tsx: its undici initialization crashes
+// with "Illegal constructor" before any database connection is attempted.
+const result = spawnSync(process.execPath, [
+  "--require",
+  windowsUserInfoWorkaround,
+  payloadCLI,
+  command,
+  "--disable-transpile",
+], {
   stdio: "inherit",
   env: {
     ...process.env,

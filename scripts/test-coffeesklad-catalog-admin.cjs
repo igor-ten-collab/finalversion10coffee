@@ -77,3 +77,15 @@ test("payload migration CLI prepares the runtime before spawning Payload", () =>
   assert.ok(prepareAt >= 0, "migration CLI must prepare the Payload runtime")
   assert.ok(spawnAt > prepareAt, "runtime preparation must happen before Payload starts")
 })
+
+test("payload migration CLI uses Node native TypeScript without tsx", () => {
+  const script = fs.readFileSync(path.join(root, "scripts/payload-migrate.mjs"), "utf8")
+  const config = fs.readFileSync(path.join(root, "payload.migrations.config.ts"), "utf8")
+
+  assert.match(script, /spawnSync\(process\.execPath,/)
+  assert.doesNotMatch(script, /["']--import["']\s*,\s*["']tsx["']/)
+  assert.match(script, /["']--disable-transpile["']/)
+  assert.match(script, /PAYLOAD_CONFIG_PATH:\s*migrationConfig/)
+  assert.match(script, /process\.exitCode = result\.status \?\? 1/)
+  assert.match(config, /typescript:\s*\{\s*autoGenerate:\s*false,?\s*\}/)
+})
