@@ -194,7 +194,7 @@ test("skips a product whose incoming barcodes belong to two cards", async () => 
 
 test("does not write earlier products when a later product has a conflict", async () => {
   const fixture = payloadFixture([
-    { id: 1, name: "Brazil", slug: "brazil", variants: [{ id: "bean", name: "1 кг", weightGrams: 1000, sku: "4600000000017", grindOptions: ["beans"] }] },
+    { id: 1, name: "Brazil", slug: "brazil", variants: [{ id: "bean", name: "1 кг", sku: "4600000000017", grindOptions: ["beans"] }] },
     { id: 2, name: "A", slug: "a", variants: [{ name: "1 кг", sku: "4600000000109" }] },
     { id: 3, name: "B", slug: "b", variants: [{ name: "250 г", sku: "4600000000116" }] },
   ])
@@ -313,4 +313,80 @@ test("creates a new product once and performs no writes on an identical repeat",
   assert.equal(fixture.products.length, 1)
   assert.equal(fixture.products[0].isVisible, false)
   assert.equal(fixture.writes.length, writesAfterFirst)
+})
+
+test("does not import a hidden item as a new product", async () => {
+  const fixture = payloadFixture()
+  const result = await importCoffeeskladCatalog(fixture.payload, [{
+    ...item,
+    id: 168,
+    name: "Brazil дрип-кофе (1 шт.)",
+    barcode: "2000000011684",
+    pack_weight_kg: 0.015,
+    price: null,
+    own_site_visible: false,
+    site_visible: false,
+  }], groups)
+
+  assert.equal(result.createdProducts, 0)
+  assert.equal(result.createdTypes, 0)
+  assert.equal(result.createdCategories, 0)
+  assert.deepEqual(result.plannedActions, [])
+  assert.equal(fixture.writes.length, 0)
+})
+
+test("does not add a hidden package to an existing product", async () => {
+  const fixture = payloadFixture([{
+    id: 40,
+    name: "Brazil",
+    slug: "brazil",
+    isVisible: true,
+    variants: [{ id: "box-row", name: "120 г", weightGrams: 120, sku: item.barcode, price: 2500 }],
+  }])
+  const result = await importCoffeeskladCatalog(fixture.payload, [
+    { ...item, pack_weight_kg: 0.12 },
+    {
+      ...item,
+      id: 168,
+      name: "Brazil дрип-кофе (1 шт.)",
+      barcode: "2000000011684",
+      pack_weight_kg: 0.015,
+      price: null,
+      own_site_visible: false,
+      site_visible: false,
+    },
+  ], groups)
+
+  assert.equal(result.addedVariants, 0)
+  assert.equal(result.updatedProducts, 0)
+  assert.equal(fixture.writes.length, 0)
+  assert.deepEqual(fixture.products[0].variants, [{
+    id: "box-row", name: "120 г", weightGrams: 120, sku: item.barcode, price: 2500,
+  }])
+})
+
+test("preserves an existing hidden variant without importing it again", async () => {
+  const fixture = payloadFixture([{
+    id: 40,
+    name: "Brazil",
+    slug: "brazil",
+    isVisible: true,
+    variants: [{ id: "legacy-hidden", name: "15 г", weightGrams: 15, sku: "2000000011684", price: 100 }],
+  }])
+  const result = await importCoffeeskladCatalog(fixture.payload, [{
+    ...item,
+    id: 168,
+    name: "Brazil дрип-кофе (1 шт.)",
+    barcode: "2000000011684",
+    pack_weight_kg: 0.015,
+    price: 100,
+    own_site_visible: false,
+    site_visible: false,
+  }], groups)
+
+  assert.equal(result.updatedProducts, 0)
+  assert.equal(fixture.writes.length, 0)
+  assert.deepEqual(fixture.products[0].variants, [{
+    id: "legacy-hidden", name: "15 г", weightGrams: 15, sku: "2000000011684", price: 100,
+  }])
 })

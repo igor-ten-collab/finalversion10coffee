@@ -139,13 +139,16 @@ export async function importCoffeeskladCatalog(
   options: CatalogImportOptions = {},
 ): Promise<CatalogImportResult> {
   const result = emptyResult(options.dryRun === true)
-  const resolved = resolveCatalogTaxonomy(items, groups)
+  // catalog-sync включает скрытые позиции для уже существующих связей и цен.
+  // Они не должны создавать новые товары, фасовки или элементы таксономии.
+  const importItems = items.filter((item) => item.own_site_visible !== false)
+  const resolved = resolveCatalogTaxonomy(importItems, groups)
   result.conflicts.push(...resolved.conflicts)
   result.warnings.push(...resolved.warnings)
 
   let incoming: CatalogProduct[] = []
   try {
-    incoming = buildCatalogProducts(items, resolved.byItemId)
+    incoming = buildCatalogProducts(importItems, resolved.byItemId)
   } catch (error) {
     result.conflicts.push(error instanceof Error ? error.message : String(error))
   }

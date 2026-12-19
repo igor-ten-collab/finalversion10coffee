@@ -9,6 +9,8 @@ export interface CoffeeskladCatalogItem {
   pack_weight_kg?: number | null
   group_id?: number | null
   group_name?: string | null
+  own_site_visible?: boolean
+  site_visible?: boolean
 }
 
 export type GrindOption = "beans" | "ground"
