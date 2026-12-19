@@ -194,7 +194,7 @@ test("skips a product whose incoming barcodes belong to two cards", async () => 
 
 test("does not write earlier products when a later product has a conflict", async () => {
   const fixture = payloadFixture([
-    { id: 1, name: "Brazil", slug: "brazil", variants: [{ id: "bean", name: "1 кг", sku: "4600000000017", grindOptions: ["beans"] }] },
+    { id: 1, name: "Brazil", slug: "brazil", variants: [{ id: "bean", name: "1 кг", weightGrams: 1000, sku: "4600000000017", grindOptions: ["beans"] }] },
     { id: 2, name: "A", slug: "a", variants: [{ name: "1 кг", sku: "4600000000109" }] },
     { id: 3, name: "B", slug: "b", variants: [{ name: "250 г", sku: "4600000000116" }] },
   ])
