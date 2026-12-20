@@ -132,6 +132,7 @@ export function ShopProductCard({ product, tasteMetric, isFavorite = false }: { 
   const hasStructuredCoffeeOptions = product.product_type_schema === "coffee" && weights.length > 0 && grindOptions.length > 0
   const showSimpleVariantSelector = variants.length > 1 || !isSinglePieceVariantName(variants[0]?.name)
   const resolvedTasteMetric = tasteMetric === undefined ? getShopProductCardTasteMetric(product) : tasteMetric
+  const isDrip = getCoffeeGroup(product) === "drip"
 
   function addToCart() {
     if (!variant) return
@@ -142,7 +143,7 @@ export function ShopProductCard({ product, tasteMetric, isFavorite = false }: { 
     <article className="group relative flex h-full flex-col overflow-hidden rounded-[24px] border border-black/[0.05] bg-white shadow-[0_12px_36px_rgba(45,27,17,0.045)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_20px_48px_rgba(91,50,138,0.1)]">
       <div className="absolute right-16 top-4 z-20"><AdminEditProductLink productId={product.id} compact /></div>
       <ShopFavoriteButton productId={product.id} initialIsFavorite={isFavorite} />
-      <Link href={`/shop/${product.slug}`} className="relative block aspect-[4/3] overflow-hidden bg-[#faead5] xl:aspect-[16/11]">
+      <Link href={`/shop/${product.slug}`} className={`relative block aspect-[4/3] overflow-hidden ${isDrip ? "bg-[#faead5]" : "bg-white"} xl:aspect-[16/11]`}>
         {product.images[0] ? (
           <Image src={product.images[0]} alt={product.name} fill className="object-cover transition duration-700 group-hover:scale-[1.04]" sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 100vw" />
         ) : (
