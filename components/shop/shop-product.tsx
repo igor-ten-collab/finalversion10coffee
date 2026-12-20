@@ -17,6 +17,7 @@ import { CoffeeBrewingGuides } from "@/components/shop/coffee-brewing-guides"
 import { formatPrice, formatWeight } from "@/lib/utils/format"
 import { addRecentlyViewed } from "@/lib/recently-viewed"
 import { getTagColorStyle } from "@/lib/tag-color"
+import { getCoffeeGroup } from "@/lib/coffee-groups"
 import { findVariantForSelection, getGrindOptions, getVariantGrindOption, getVariantWeights, GRIND_OPTION_LABELS } from "@/lib/shop-variant-options"
 import type { CoffeeBrewingGuide, Product, ProductTypeOption } from "@/types"
 
@@ -154,6 +155,7 @@ export function ShopProduct({
 
   const isCoffee = product.product_type_schema === "coffee"
   const isTea = product.product_type_schema === "tea"
+  const isDrip = getCoffeeGroup(product) === "drip"
 
   return (
     <main className="min-h-screen bg-[#f8f5f1] text-[#1d1d1b]">
@@ -173,7 +175,7 @@ export function ShopProduct({
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] lg:gap-12 2xl:mt-10 2xl:grid-cols-[minmax(0,1fr)_minmax(0,520px)] 2xl:gap-16">
           {/* Gallery */}
           <div className="min-w-0 lg:sticky lg:top-28 lg:self-start">
-            <div className="relative aspect-[4/3] overflow-hidden rounded-[32px] bg-[#faead5] shadow-[0_30px_90px_rgba(45,27,17,0.12)]">
+            <div className={`relative aspect-[4/3] overflow-hidden rounded-[32px] ${isDrip ? "bg-[#faead5]" : "bg-white"} shadow-[0_30px_90px_rgba(45,27,17,0.12)]`}>
               {images[imageIndex] ? (
                 <Image src={images[imageIndex]} alt={product.name} fill className="object-cover" sizes="(min-width: 1024px) 55vw, 100vw" priority />
               ) : (
@@ -183,7 +185,7 @@ export function ShopProduct({
             {images.length > 1 && (
               <div className="mt-4 flex gap-3 overflow-x-auto pb-1">
                 {images.map((image, index) => (
-                  <button key={image} type="button" onClick={() => setImageIndex(index)} className={`h-20 w-24 shrink-0 overflow-hidden rounded-2xl border-2 transition ${imageIndex === index ? "border-[#5b328a]" : "border-transparent opacity-70 hover:opacity-100"}`}>
+                  <button key={image} type="button" onClick={() => setImageIndex(index)} className={`h-20 w-24 shrink-0 overflow-hidden rounded-2xl border-2 transition ${isDrip ? "bg-[#faead5]" : "bg-white"} ${imageIndex === index ? "border-[#5b328a]" : "border-transparent opacity-70 hover:opacity-100"}`}>
                     <Image src={image} alt={`${product.name} — фото ${index + 1}`} width={96} height={80} className="h-full w-full object-cover" />
                   </button>
                 ))}
