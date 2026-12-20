@@ -17,11 +17,11 @@
     "loyalty:e2e": "node --require ./scripts/os-userinfo-workaround.cjs --import tsx scripts/test-loyalty-flow.ts",
     "test:security": "node --test scripts/test-security.cjs",
     "test:contact": "node --import tsx --test scripts/test-contact-request.ts && node --test scripts/test-contact-action.cjs scripts/test-contact-ui.cjs",
-    "test:email": "node --test scripts/test-auth-email.cjs scripts/test-smtp-config.cjs scripts/test-price-list-email.cjs",
+    "test:email": "node --test scripts/test-auth-email.cjs scripts/test-smtp-config.cjs scripts/test-smtp-config.cjs scripts/test-price-list-email.cjs",
     "test:storage": "node --test scripts/test-avatar-storage.cjs",
     "test:moysklad": "node --test scripts/test-moysklad-reliability.cjs scripts/test-moysklad-status-scheduler.mjs",
     "test:payments": "node --test scripts/test-moysklad-reliability.cjs scripts/test-yookassa-payment-scheduler.mjs",
-    "test:checkout": "node --test scripts/test-shop-checkout.cjs",
+    "test:checkout": "node --test scripts/test-shop-checkout.cjs scripts/test-cdek-pickup-map.cjs",
     "test:coffeesklad": "node --import tsx --test scripts/test-coffeesklad-order-sync.ts scripts/test-coffeesklad-order-retry.ts scripts/test-coffeesklad-catalog-model.ts scripts/test-coffeesklad-catalog-taxonomy.ts scripts/test-coffeesklad-catalog-import.ts scripts/test-coffeesklad-status-sync.ts scripts/test-coffeesklad-sync-lock.ts && node --test scripts/test-coffeesklad-order-admin.cjs scripts/test-coffeesklad-catalog-admin.cjs"
   },
   "dependencies": {
