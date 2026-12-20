@@ -21,6 +21,7 @@ import {
 import { useCart } from "@/providers/cart-provider"
 import { formatPrice } from "@/lib/utils/format"
 import { cn } from "@/lib/utils"
+import { getCoffeeGroup } from "@/lib/coffee-groups"
 import Link from "next/link"
 import { ProductTableRow } from "./product-table-row"
 import type { Product, ProductType, ProductTypeOption } from "@/types"
@@ -500,6 +501,7 @@ function ProdCard({ product, idx }: { product: Product; idx: number }) {
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [added, setAdded] = useState(false)
   const imageUrl = product.images?.[0] || null
+  const isDrip = getCoffeeGroup(product) === "drip"
 
   const selectedVariant = variants[selectedIdx]
   const grindOption = selectedVariant?.grind_options?.[0] || ""
@@ -549,7 +551,7 @@ function ProdCard({ product, idx }: { product: Product; idx: number }) {
         animationFillMode: "backwards",
       }}
     >
-      <div className="aspect-square bg-gradient-to-br bg-[#faead5] flex items-center justify-center overflow-hidden relative">
+      <div className={`aspect-square bg-gradient-to-br ${isDrip ? "bg-[#faead5]" : "bg-white"} flex items-center justify-center overflow-hidden relative`}>
         {imageUrl ? (
           <Image
             src={imageUrl}

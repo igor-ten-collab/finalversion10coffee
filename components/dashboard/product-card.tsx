@@ -15,6 +15,7 @@ import {
 import { useCart } from "@/providers/cart-provider"
 import { toggleFavorite } from "@/lib/actions/products"
 import { formatPrice } from "@/lib/utils/format"
+import { getCoffeeGroup } from "@/lib/coffee-groups"
 import { getTagBgClass, getTagStyle } from "@/lib/utils/constants"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
@@ -44,6 +45,7 @@ export function ProductCard({ product, isFavorite: initialFav, index = 0 }: Prod
   )
   const [addedToCart, setAddedToCart] = useState(false)
   const showVariantSelector = variants.length > 1 || !isSinglePieceVariantName(variants[0]?.name)
+  const isDrip = getCoffeeGroup(product) === "drip"
 
   // Find matching cart item for current variant+grind
   const cartItem = items.find(
@@ -95,7 +97,7 @@ export function ProductCard({ product, isFavorite: initialFav, index = 0 }: Prod
     >
       {/* Image area - large and prominent */}
       <Link href={`/dashboard/product/${product.id}`} className="relative block">
-        <div className="relative aspect-[4/3] bg-gradient-to-br bg-[#faead5] overflow-hidden">
+        <div className={`relative aspect-[4/3] bg-gradient-to-br ${isDrip ? "bg-[#faead5]" : "bg-white"} overflow-hidden`}>
           {product.images && product.images.length > 0 ? (
             <Image
               src={product.images[0]}

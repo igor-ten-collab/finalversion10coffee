@@ -26,6 +26,7 @@ import {
 import { useCart } from "@/providers/cart-provider"
 import { toggleFavorite } from "@/lib/actions/products"
 import { formatPrice } from "@/lib/utils/format"
+import { getCoffeeGroup } from "@/lib/coffee-groups"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import { getTagBgClass, getTagStyle } from "@/lib/utils/constants"
@@ -197,6 +198,7 @@ export function ProductDetail({ product, isFavorite: initialFav, coffeeBrewingGu
   const visibleVariants = [...(variantsForSelectedGrind.length > 0 ? variantsForSelectedGrind : variants)]
     .sort(compareVariantsByPackage)
   const showVariantSelector = visibleVariants.length > 1 || !isSinglePieceVariantName(visibleVariants[0]?.name)
+  const isDrip = getCoffeeGroup(product) === "drip"
 
   function handleFavorite() {
     setIsFavorite(!isFavorite)
@@ -255,7 +257,10 @@ export function ProductDetail({ product, isFavorite: initialFav, coffeeBrewingGu
         {/* ── LEFT: Gallery ── */}
         <div className="space-y-3">
           {/* Main image */}
-          <div className="relative aspect-[4/3] overflow-hidden rounded-[32px] bg-[#faead5] shadow-[0_30px_90px_rgba(45,27,17,0.12)] group">
+          <div className={cn(
+            "relative aspect-[4/3] overflow-hidden rounded-[32px] shadow-[0_30px_90px_rgba(45,27,17,0.12)] group",
+            isDrip ? "bg-[#faead5]" : "bg-white"
+          )}>
             {product.images && product.images.length > 0 ? (
               <Image
                 src={product.images[activeImage] || product.images[0]}
@@ -321,6 +326,7 @@ export function ProductDetail({ product, isFavorite: initialFav, coffeeBrewingGu
                   onClick={() => setActiveImage(i)}
                   className={cn(
                     "relative w-16 h-16 rounded-xl overflow-hidden border-2 transition-all",
+                    isDrip ? "bg-[#faead5]" : "bg-white",
                     activeImage === i
                       ? "border-[#5b328a] shadow-md"
                       : "border-transparent opacity-60 hover:opacity-100"
