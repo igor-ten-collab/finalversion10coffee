@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Loader2, Map, MapPin, X } from "lucide-react"
+import { Loader2, Map, MapPin, Search, X } from "lucide-react"
 
 type CdekMapOffice = {
   code: string
@@ -113,10 +113,20 @@ export function CdekPickupMap({
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
   const mappedOffices = useMemo(() => offices.flatMap((office) => {
     const coordinates = officeCoordinates(office)
     return coordinates ? [{ office, coordinates }] : []
   }), [offices])
+  const filteredOffices = useMemo(() => {
+    const words = query.normalize("NFKC").toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean)
+    if (words.length === 0) return mappedOffices
+    return mappedOffices.filter(({ office }) => {
+      const searchText = [office.code, office.name, office.address_full, office.work_time]
+        .join(" ").normalize("NFKC").toLowerCase().replace(/ё/g, "е")
+      return words.every((word) => searchText.includes(word))
+    })
+  }, [mappedOffices, query])
 
   useEffect(() => {
     if (!open) return
@@ -168,6 +178,7 @@ export function CdekPickupMap({
 
   function openMap() {
     setError(null)
+    setQuery("")
     setLoading(true)
     setOpen(true)
   }
@@ -198,12 +209,20 @@ export function CdekPickupMap({
                 <div ref={mapContainerRef} className="h-full w-full" />
               </div>
               <aside className="min-h-0 w-full overflow-y-auto border-t border-black/10 bg-[#fcfbf9] p-2 md:w-80 md:border-l md:border-t-0" aria-label="Пункты выдачи на карте">
-                {mappedOffices.map(({ office }) => (
+                <div className="sticky top-0 z-10 bg-[#fcfbf9] pb-2">
+                  <label className="flex items-center gap-2 rounded-xl border border-black/10 bg-white px-3 text-[#7d736b] focus-within:border-[#5b328a]">
+                    <Search className="h-4 w-4 shrink-0" />
+                    <input aria-label="Поиск ПВЗ" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Код, название или адрес" className="h-11 min-w-0 flex-1 bg-transparent text-sm text-[#1d1d1b] outline-none placeholder:text-[#9a9189]" />
+                  </label>
+                  <p className="mt-1 px-2 text-xs text-[#7d736b]">{query.trim() ? `Найдено: ${filteredOffices.length}` : `Всего: ${mappedOffices.length}`}</p>
+                </div>
+                {filteredOffices.map(({ office }) => (
                   <button key={office.code} type="button" onClick={() => { onSelect(office); setOpen(false) }} className={`mb-1 flex w-full gap-3 rounded-xl p-3 text-left text-sm ${selectedOfficeCode === office.code ? "bg-[#f4edfa] text-[#5b328a]" : "hover:bg-[#f8f5f1]"}`}>
                     <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
                     <span><b className="block">{office.name}</b><span className="mt-1 block text-xs leading-5 text-[#7d736b]">{office.address_full}</span>{office.work_time && <span className="mt-1 block text-xs text-[#7d736b]">{office.work_time}</span>}</span>
                   </button>
                 ))}
+                {filteredOffices.length === 0 && <p className="p-4 text-center text-sm leading-5 text-[#7d736b]">Ничего не найдено. Измените запрос.</p>}
               </aside>
             </div>
           </div>

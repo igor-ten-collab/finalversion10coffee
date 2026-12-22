@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import PhoneInput from "@/components/shared/phone-input";
 import { submitServiceRequest, type ContactFormState } from "@/lib/actions/contact-forms";
 
@@ -13,6 +13,13 @@ export default function ServiceForm({ className, inputClassName, buttonClassName
   disclaimerClassName?: string;
 }) {
   const [state, formAction, isPending] = useActionState(submitServiceRequest, initialState);
+  const formStartedAtRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (formStartedAtRef.current) {
+      formStartedAtRef.current.value = String(Date.now());
+    }
+  }, []);
 
   if (state.success) {
     return (
@@ -26,6 +33,13 @@ export default function ServiceForm({ className, inputClassName, buttonClassName
 
   return (
     <form action={formAction} className={className}>
+      <input ref={formStartedAtRef} type="hidden" name="formStartedAt" defaultValue="" />
+      <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: "1px", height: "1px", overflow: "hidden" }}>
+        <label>
+          Ваш сайт
+          <input name="website" type="text" tabIndex={-1} autoComplete="off" />
+        </label>
+      </div>
       <input type="text" name="name" placeholder="Имя" required className={inputClassName} />
       <PhoneInput name="phone" required className={inputClassName} />
       <input type="email" name="email" placeholder="Email" className={inputClassName} />

@@ -2,28 +2,47 @@
 
 import { z } from "zod";
 import { createSmtpTransport } from "@/lib/email/smtp";
+import { allowContactFormSubmission, isContactFormTimingValid } from "./contact-form-protection";
 
 const smtpTransporter = createSmtpTransport();
 
 const serviceSchema = z.object({
-  name: z.string().min(2, "Введите имя"),
-  phone: z.string().min(5, "Введите номер телефона"),
-  email: z.string().email("Введите корректный email").optional().or(z.literal("")),
-  address: z.string().optional(),
+  name: z.string().trim().min(2, "Введите имя").max(120, "Имя слишком длинное"),
+  phone: z.string().trim().regex(/^\+7\d{10}$/, "Введите номер телефона полностью"),
+  email: z.string().trim().email("Введите корректный email").max(254).optional().or(z.literal("")),
+  address: z.string().trim().max(300, "Адрес слишком длинный").optional(),
   consent: z.literal("on", { error: "Подтвердите согласие на обработку персональных данных" }),
+  website: z.string().max(0).optional(),
+  formStartedAt: z.string(),
 });
 
 const trainingSchema = z.object({
-  name: z.string().min(2, "Введите имя"),
-  phone: z.string().min(5, "Введите номер телефона"),
-  email: z.string().email("Введите корректный email").optional().or(z.literal("")),
+  name: z.string().trim().min(2, "Введите имя").max(120, "Имя слишком длинное"),
+  phone: z.string().trim().regex(/^\+7\d{10}$/, "Введите номер телефона полностью"),
+  email: z.string().trim().email("Введите корректный email").max(254).optional().or(z.literal("")),
   consent: z.literal("on", { error: "Подтвердите согласие на обработку персональных данных" }),
+  website: z.string().max(0).optional(),
+  formStartedAt: z.string(),
 });
 
 export type ContactFormState = {
   success: boolean;
   error?: string;
 };
+
+async function contactFormGuard(
+  form: "service" | "training",
+  formStartedAt: string,
+  email: string,
+): Promise<ContactFormState | null> {
+  if (!isContactFormTimingValid(formStartedAt)) {
+    return { success: false, error: "Форма отправлена слишком быстро. Подождите пару секунд и попробуйте ещё раз." };
+  }
+  if (!await allowContactFormSubmission(form, email)) {
+    return { success: false, error: "Слишком много заявок. Попробуйте позже." };
+  }
+  return null;
+}
 
 async function sendAcknowledgementEmail(email: string, name: string, subject: string) {
   await smtpTransporter.sendMail({
@@ -56,13 +75,18 @@ export async function submitServiceRequest(
     email: formData.get("email"),
     address: formData.get("address"),
     consent: formData.get("consent"),
+    website: formData.get("website") || "",
+    formStartedAt: formData.get("formStartedAt"),
   });
 
   if (!parsed.success) {
+    if (parsed.error.issues.some(issue => issue.path[0] === "website")) return { success: true };
     return { success: false, error: parsed.error.issues[0]?.message ?? "Ошибка валидации" };
   }
 
-  const { name, phone, email, address } = parsed.data;
+  const { name, phone, email, address, formStartedAt } = parsed.data;
+  const guardResult = await contactFormGuard("service", formStartedAt, email ?? "");
+  if (guardResult) return guardResult;
 
   try {
     await smtpTransporter.sendMail({
@@ -109,13 +133,18 @@ export async function submitTrainingRequest(
     phone: formData.get("phone"),
     email: formData.get("email"),
     consent: formData.get("consent"),
+    website: formData.get("website") || "",
+    formStartedAt: formData.get("formStartedAt"),
   });
 
   if (!parsed.success) {
+    if (parsed.error.issues.some(issue => issue.path[0] === "website")) return { success: true };
     return { success: false, error: parsed.error.issues[0]?.message ?? "Ошибка валидации" };
   }
 
-  const { name, phone, email } = parsed.data;
+  const { name, phone, email, formStartedAt } = parsed.data;
+  const guardResult = await contactFormGuard("training", formStartedAt, email ?? "");
+  if (guardResult) return guardResult;
 
   try {
     await smtpTransporter.sendMail({

@@ -72,7 +72,7 @@ test('CDEK pickup map works without a Yandex key and selects every mapped office
 
   const { CdekPickupMap } = load('components/shop/cdek-pickup-map.tsx')
   const offices = [
-    { code: 'SOCHI1', name: 'ПВЗ Первый', address_full: 'Сочи, Первая улица, 1', work_time: 'Пн-Пт 09:00-18:00', type: 'PVZ', location: { latitude: 43.5855, longitude: 39.7231 } },
+    { code: 'SOCHI1', name: 'ПВЗ Первый Ёлочный', address_full: 'Сочи, Первая улица, 1', work_time: 'Пн-Пт 09:00-18:00', type: 'PVZ', location: { latitude: 43.5855, longitude: 39.7231 } },
     { code: 'SOCHI2', name: 'ПВЗ Второй', address_full: 'Сочи, Вторая улица, 2', work_time: 'Пн-Вс 10:00-20:00', type: 'PVZ', location: { latitude: 43.6, longitude: 39.74 } },
   ]
   const selected = []
@@ -102,6 +102,33 @@ test('CDEK pickup map works without a Yandex key and selects every mapped office
     assert.equal(markers.length, 2, 'every office with coordinates must be placed on the map')
     assert.match(tileLayers[0].url, /tile\.openstreetmap\.org/, 'map must not depend on Yandex JS API v3')
     assert.match(tileLayers[0].options.attribution, /OpenStreetMap/, 'map attribution must be preserved')
+
+    const search = container.querySelector('input[aria-label="Поиск ПВЗ"]')
+    assert.ok(search, 'pickup list must have a search input')
+    const officeButtons = () => Array.from(container.querySelectorAll('[aria-label="Пункты выдачи на карте"] button'))
+    const setSearch = async value => {
+      const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+      await act(async () => {
+        valueSetter?.call(search, value)
+        search.dispatchEvent(new window.Event('input', { bubbles: true }))
+        await pause(10)
+      })
+    }
+
+    await setSearch('вторая')
+    assert.equal(officeButtons().length, 1, 'search must match an address')
+    assert.match(officeButtons()[0].textContent, /ПВЗ Второй/)
+    await setSearch('SOCHI1 первая')
+    assert.equal(officeButtons().length, 1, 'every search word must match')
+    assert.match(officeButtons()[0].textContent, /ПВЗ Первый/)
+    await setSearch('елочный')
+    assert.equal(officeButtons().length, 1, 'е and ё must be equivalent')
+    assert.match(officeButtons()[0].textContent, /ПВЗ Первый/)
+    await setSearch('отсутствующий адрес')
+    assert.equal(officeButtons().length, 0)
+    assert.match(container.textContent, /Ничего не найдено/)
+    await setSearch('')
+    assert.equal(officeButtons().length, 2, 'clearing search must restore every office')
 
     await act(async () => { markers[1].handlers.click(); await pause(10) })
     assert.deepEqual(selected.map(office => office.code), ['SOCHI2'])
