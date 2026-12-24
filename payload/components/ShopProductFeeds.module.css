@@ -1,0 +1,63 @@
+.panel {
+  margin: 0 0 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--theme-elevation-150);
+  border-radius: 12px;
+  background: var(--theme-elevation-0);
+  overflow-wrap: anywhere;
+}
+.panel summary {
+  font-size: 1.1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.panel summary span {
+  margin-left: 1rem;
+  white-space: normal;
+  font-weight: 400;
+}
+.panel p, .panel span, .url {
+  font-size: .92rem;
+  color: var(--theme-elevation-700);
+}
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--theme-elevation-150);
+}
+.name {
+  display: grid;
+  gap: .25rem;
+  flex: 1 1 15rem;
+}
+.url {
+  flex: 2 1 20rem;
+}
+.row button, .download {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+  border: 1px solid var(--theme-elevation-250);
+  padding: .6rem 1rem;
+  border-radius: 2rem;
+  text-decoration: none;
+}
+.row button:hover {
+  background: var(--theme-elevation-100);
+}
+.download {
+  background: #5b328a;
+  border-color: #5b328a;
+  color: white;
+}
+.download:hover { background: #48256f; }
+.warnings {
+  padding: 1rem 1rem 1rem 2rem;
+  border-left: 3px solid #ca7b21;
+  background: var(--theme-elevation-50);
+}

@@ -14,6 +14,7 @@ export const Products: CollectionConfig = {
     defaultColumns: ["name", "productTypeRef", "category", "isPopular", "isVisible", "stickers"],
     components: {
       beforeList: ["/payload/components/CoffeeskladCatalogSyncButton"],
+      beforeListTable: ["/payload/components/ShopProductFeeds"],
     },
   },
   labels: {

@@ -33,6 +33,7 @@ import { UnderlineFeatureClient as UnderlineFeatureClient_e70f5e05f09f93e00b997e
 import { BoldFeatureClient as BoldFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
 import { ItalicFeatureClient as ItalicFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
 import { default as default_35b37960293557579f62125abdcf1bcc } from '../../../payload/components/CoffeeskladCatalogSyncButton'
+import { default as default_5d3d65f5d8ea421309162655f0824342 } from '../../../payload/components/ShopProductFeeds'
 import { default as default_bb3957fe0f89fddca7438d012e6e1646 } from '../../../payload/components/ProductReviewsModeration'
 import { TableFeatureClient as TableFeatureClient_e70f5e05f09f93e00b997edb1ef0c864 } from '@payloadcms/richtext-lexical/client'
 import { default as default_bb5c2a1d9815ba92c6167893b39ae62b } from '../../../payload/components/ShopPopupPreview'
@@ -79,6 +80,7 @@ export const importMap = {
   "@payloadcms/richtext-lexical/client#BoldFeatureClient": BoldFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
   "@payloadcms/richtext-lexical/client#ItalicFeatureClient": ItalicFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
   "/payload/components/CoffeeskladCatalogSyncButton#default": default_35b37960293557579f62125abdcf1bcc,
+  "/payload/components/ShopProductFeeds#default": default_5d3d65f5d8ea421309162655f0824342,
   "/payload/components/ProductReviewsModeration#default": default_bb3957fe0f89fddca7438d012e6e1646,
   "@payloadcms/richtext-lexical/client#TableFeatureClient": TableFeatureClient_e70f5e05f09f93e00b997edb1ef0c864,
   "/payload/components/ShopPopupPreview#default": default_bb5c2a1d9815ba92c6167893b39ae62b,

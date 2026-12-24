@@ -10,6 +10,8 @@
     "build": "NODE_OPTIONS='--max-old-space-size=4096' next build",
     "start": "node scripts/start-with-status-sync.mjs",
     "lint": "eslint",
+    "feeds:export": "node --import tsx scripts/export-shop-feeds.ts",
+    "test:feeds": "node --import tsx --test scripts/test-shop-feeds.ts",
     "payload:migrate": "node scripts/payload-migrate.mjs migrate",
     "payload:migrate:status": "node scripts/payload-migrate.mjs migrate:status",
     "payload:generate-types": "node scripts/payload-generate-types.mjs",

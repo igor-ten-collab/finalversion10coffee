@@ -58,12 +58,14 @@ function formatReviewDate(value: string): string {
 
 export function ShopProduct({
   product,
+  initialVariantId,
   products,
   productTypes,
   isFavorite = false,
   coffeeBrewingGuides = [],
 }: {
   product: Product
+  initialVariantId?: string
   products: Product[]
   productTypes?: ProductTypeOption[]
   isFavorite?: boolean
@@ -72,7 +74,7 @@ export function ShopProduct({
   const router = useRouter()
   const { user, loading: authLoading } = useAuth()
   const variants = (product.variants || []).filter((item) => item.is_available)
-  const [variant, setVariant] = useState(variants[0] || null)
+  const [variant, setVariant] = useState(() => variants.find(item => item.id === initialVariantId) ?? variants[0] ?? null)
   const [quantity, setQuantity] = useState(1)
   const [imageIndex, setImageIndex] = useState(0)
   const { items, addItem } = useGuestCart()
