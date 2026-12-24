@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { headers } from "next/headers"
 import { Suspense } from "react"
 import { HtmlWrapper } from "@/components/shared/html-wrapper"
 import { AuthProvider } from "@/providers/auth-provider"
@@ -11,6 +12,7 @@ import { FirstVisitOffer } from "@/components/shop/first-visit-offer"
 import { getShopPopupSettings } from "@/lib/shop-popup-settings"
 import { ShopTickerProvider } from "@/components/shop/shop-ticker-provider"
 import { getShopTickerSettings } from "@/lib/shop-ticker-settings"
+import { isShopDomain } from "@/lib/request-hostname"
 
 export const metadata: Metadata = {
   title: "Магазин кофе — 10coffee",
@@ -20,12 +22,13 @@ export const metadata: Metadata = {
 }
 
 export default async function ShopLayout({ children }: { children: React.ReactNode }) {
-  const [popupContent, tickerSettings] = await Promise.all([
+  const [popupContent, tickerSettings, requestHeaders] = await Promise.all([
     getShopPopupSettings(),
     getShopTickerSettings(),
+    headers(),
   ])
   return (
-    <HtmlWrapper>
+    <HtmlWrapper shopMetrika={isShopDomain(requestHeaders)}>
       <AuthProvider sessionScope="individual">
         <ShopTickerProvider settings={tickerSettings}>
           <FirstVisitOffer content={popupContent} />

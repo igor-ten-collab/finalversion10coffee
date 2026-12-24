@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server"
+import { getRequestHostname, SHOP_HOST } from "@/lib/request-hostname"
 import { updateSession } from "@/lib/supabase/middleware"
 
 function normalizeIp(value: string | null) {
@@ -12,14 +13,6 @@ function getClientIp(request: NextRequest) {
       request.headers.get("x-real-ip") ||
       forwardedFor
   )
-}
-
-function getHostname(request: NextRequest) {
-  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]
-  return (forwardedHost || request.headers.get("host") || "")
-    .trim()
-    .toLowerCase()
-    .replace(/:\d+$/, "")
 }
 
 function isShopPreviewAllowed(request: NextRequest) {
@@ -68,15 +61,15 @@ function isShopCatalogPath(pathname: string) {
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname
-  const hostname = getHostname(request)
-  const isShopHost = hostname === "shop.10coffee.ru" || hostname.startsWith("shop.localhost")
+  const hostname = getRequestHostname(request.headers)
+  const isShopHost = hostname === SHOP_HOST || hostname.startsWith("shop.localhost")
   const isShopPath = pathname === "/shop" || pathname.startsWith("/shop/") || pathname === "/main" || pathname.startsWith("/main/") || pathname === "/checkout" || pathname.startsWith("/order/")
   const isPaymentWebhook = pathname === "/api/shop/payments/yookassa/webhook"
 
   // Public editorial and reference pages have one canonical host. Keeping
   // this at the host-routing layer prevents duplicate shop.* URLs regardless
   // of which header, footer or external link the visitor used.
-  if (hostname === "shop.10coffee.ru" && isMainSiteContentPath(pathname)) {
+  if (hostname === SHOP_HOST && isMainSiteContentPath(pathname)) {
     const url = request.nextUrl.clone()
     url.protocol = "https:"
     url.hostname = "10coffee.ru"
@@ -103,6 +96,13 @@ export async function middleware(request: NextRequest) {
   if (isShopHost && pathname === "/") {
     const url = request.nextUrl.clone()
     url.pathname = "/shop"
+    // An internal proxy hop can replace X-Forwarded-Host with its own address.
+    // Keep the original storefront choice for the server-rendered counter.
+    if (hostname === SHOP_HOST) {
+      const requestHeaders = new Headers(request.headers)
+      requestHeaders.set("x-10coffee-shop-home", "1")
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } })
+    }
     return NextResponse.rewrite(url)
   }
 

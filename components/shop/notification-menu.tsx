@@ -101,7 +101,7 @@ export function NotificationMenu({ avatarUrl, displayName, initial }: { avatarUr
   }
 
   return (
-    <div className="relative" ref={rootRef}>
+    <div className="ym-hide-content relative" ref={rootRef}>
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -142,7 +142,7 @@ export function NotificationMenu({ avatarUrl, displayName, initial }: { avatarUr
         </section>
       )}
       <Dialog open={Boolean(selectedNotification)} onOpenChange={(nextOpen) => { if (!nextOpen) setSelectedNotification(null) }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="ym-hide-content sm:max-w-md">
           <DialogHeader><DialogTitle>{selectedNotification?.title}</DialogTitle></DialogHeader>
           {selectedNotification && <div className="space-y-3 text-sm leading-6 text-[#554b43]"><p className="whitespace-pre-wrap">{selectedNotification.message}</p><time className="block text-xs text-[#8d827a]">{formatNotificationDate(selectedNotification.created_at)}</time></div>}
         </DialogContent>

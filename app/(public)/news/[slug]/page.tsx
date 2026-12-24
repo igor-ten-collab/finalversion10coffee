@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import Image from "next/image"
 import Link from "next/link"
 import { notFound } from "next/navigation"
+import { notFoundMetadata } from "@/lib/not-found-metadata"
 import SiteHeader from "@/components/landing/SiteHeader"
 import LandingFooter from "@/components/landing/LandingFooter"
 import { getNewsBySlug } from "@/lib/actions/news"
@@ -80,7 +81,7 @@ function renderContent(content: unknown) {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params
   const item = await getNewsBySlug(slug)
-  if (!item) return { title: "Новость не найдена — 10coffee" }
+  if (!item) return notFoundMetadata
   return {
     title: `${item.title} — 10coffee`,
     description: item.excerpt || undefined,

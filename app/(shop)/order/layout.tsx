@@ -5,5 +5,5 @@ export const metadata: Metadata = {
 }
 
 export default function OrderLayout({ children }: { children: React.ReactNode }) {
-  return children
+  return <div className="ym-hide-content">{children}</div>
 }

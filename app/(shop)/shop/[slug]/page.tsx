@@ -1,6 +1,7 @@
 import { cache } from "react"
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import { notFoundMetadata } from "@/lib/not-found-metadata"
 import { getCachedShopProducts, getFavoriteProductIds, getProductBySlug, getProductTypes } from "@/lib/actions/products"
 import { getCoffeeBrewingGuides } from "@/lib/actions/coffee-brewing-guides"
 import { ShopProduct } from "@/components/shop/shop-product"
@@ -40,7 +41,7 @@ function productDescription(product: Product) {
 export async function generateMetadata({ params }: ShopProductPageProps): Promise<Metadata> {
   const { slug } = await params
   const product = await getProduct(slug)
-  if (!product) return {}
+  if (!product) return notFoundMetadata
 
   const description = productDescription(product)
   const images = (product.images || []).map(absoluteImage)

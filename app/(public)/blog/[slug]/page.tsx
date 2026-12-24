@@ -1,6 +1,8 @@
+import { cache } from "react"
 import type { Metadata } from "next"
 import { getBlogPost } from "@/lib/actions/blog"
 import { getBlogSeo } from "@/lib/blog-seo"
+import { notFoundMetadata } from "@/lib/not-found-metadata"
 import SiteHeader from "@/components/landing/SiteHeader"
 import LandingFooter from "@/components/landing/LandingFooter"
 import Image from "next/image"
@@ -199,11 +201,13 @@ function renderContent(content: unknown) {
 
 export const revalidate = 300
 
+const loadPost = cache(getBlogPost)
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params
-  const post = await getBlogPost(slug)
+  const post = await loadPost(slug)
 
-  if (!post) return { title: "Статья не найдена" }
+  if (!post) return notFoundMetadata
 
   const seo = getBlogSeo(slug)
   const title = seo?.title || String(post.title)
@@ -229,7 +233,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function BlogArticlePage({ params }: Props) {
   const { slug } = await params
-  const post = await getBlogPost(slug)
+  const post = await loadPost(slug)
 
   if (!post) notFound()
 

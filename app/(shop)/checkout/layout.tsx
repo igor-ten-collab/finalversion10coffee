@@ -5,5 +5,5 @@ export const metadata: Metadata = {
 }
 
 export default function CheckoutLayout({ children }: { children: React.ReactNode }) {
-  return children
+  return <div className="ym-hide-content">{children}</div>
 }

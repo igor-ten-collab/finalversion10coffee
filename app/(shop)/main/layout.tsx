@@ -17,7 +17,7 @@ export default async function RetailCabinetLayout({ children }: { children: Reac
     <CartProvider sessionScope="individual">
       <div className="flex min-h-screen flex-col">
         <ShopHeader products={products} productTypes={productTypes} />
-        <div className="flex-1"><DashboardShell mode="retail">{children}</DashboardShell></div>
+        <div className="ym-hide-content flex-1"><DashboardShell mode="retail">{children}</DashboardShell></div>
       </div>
     </CartProvider>
   )

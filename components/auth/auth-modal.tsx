@@ -47,7 +47,7 @@ export function AuthModal({ announcement, customerType }: AuthModalProps) {
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && handleClose()}>
-      <DialogContent className="sm:max-w-[420px] rounded-2xl border-0 p-6 gap-0 shadow-2xl">
+      <DialogContent className="ym-hide-content sm:max-w-[420px] rounded-2xl border-0 p-6 gap-0 shadow-2xl">
         <VisuallyHidden>
           <DialogTitle>
             {view === "register" ? "Регистрация" : view === "forgot" ? "Восстановление пароля" : "Вход"}

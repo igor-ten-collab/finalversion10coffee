@@ -1,4 +1,6 @@
 import type { Metadata } from "next"
+import { headers } from "next/headers"
+import { isShopDomain } from "@/lib/request-hostname"
 import { Suspense } from "react"
 import { HtmlWrapper } from "@/components/shared/html-wrapper"
 import { AuthProvider } from "@/providers/auth-provider"
@@ -29,13 +31,14 @@ export default async function DashboardLayout({
     redirect(process.env.SHOP_SITE_URL || "/main")
   }
 
+  const shop = isShopDomain(await headers())
   return (
-    <HtmlWrapper contactWidget={false}>
+    <HtmlWrapper contactWidget={false} shopMetrika={shop}>
       <AuthProvider sessionScope="business">
         <GuestCartProvider>
           <CartProvider sessionScope="business">
             <NotificationProvider>
-              <div className="flex min-h-screen flex-col">
+              <div className="ym-hide-content flex min-h-screen flex-col">
                 <div className="flex-1">
                   <DashboardShell>{children}</DashboardShell>
                 </div>

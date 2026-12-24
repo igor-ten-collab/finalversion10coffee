@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import { notFoundMetadata } from "@/lib/not-found-metadata"
 import { ShopCatalog } from "@/components/shop/shop-catalog"
 import { getCachedShopProducts, getCategories, getFavoriteProductIds, getProductTypes } from "@/lib/actions/products"
 import type { ProductType } from "@/types"
@@ -14,7 +15,7 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
   const { type } = await params
   const productTypes = await getProductTypes()
   const category = productTypes.find((item) => item.slug === type)
-  if (!category) return {}
+  if (!category) return notFoundMetadata
 
   return {
     title: `${category.name} — купить в интернет-магазине 10coffee`,

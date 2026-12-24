@@ -175,7 +175,7 @@ export function ShopHeader({ products, productTypes }: { products: Product[]; pr
               {COMPANY_LINKS.map((link) => <Link key={link.href} href={link.href} onClick={() => setMenuOpen(false)} className="block rounded-xl px-3 py-3 text-base font-bold text-[#1d1d1b] transition hover:bg-black/[0.04]">{link.label}</Link>)}
               <a href="https://10coffee.ru" onClick={() => setMenuOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-3 text-base font-bold text-[#e6610d]">Оптовый сайт <ArrowUpRight className="h-4 w-4" /></a>
               {individualUser ? (
-                <Link href="/main" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 rounded-xl px-3 py-3 text-base font-bold text-[#1d1d1b] transition hover:bg-black/[0.04]">
+                <Link href="/main" onClick={() => setMenuOpen(false)} className="ym-hide-content flex items-center gap-3 rounded-xl px-3 py-3 text-base font-bold text-[#1d1d1b] transition hover:bg-black/[0.04]">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#e6610d] text-sm font-black text-white">
                     {avatarUrl ? <img src={avatarUrl} alt="" className="h-full w-full object-cover" /> : initial}
                   </span>
