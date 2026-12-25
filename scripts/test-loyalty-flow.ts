@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto"
 import { createRequire } from "node:module"
 import { mock } from "node:test"
 import { getPool } from "@/lib/db"
+import { reconcileMissingLoyaltyOperations } from "@/lib/loyalty-reconciliation"
 import {
   expireLoyaltyPoints,
   getLoyaltySnapshot,
@@ -92,6 +93,10 @@ async function checkShopCycle(payload: Payload, userId: string, email: string) {
     let orderNumber = ""
     let receipt: string[] = []
     let deliveryNumber = ""
+    let warehouseStatus = "shipped"
+    let warehousePaid = 960
+    let warehouseTotal = 960
+    let visibleToWarehouse = true
     const exports: { external_id: string; number: string; items: { code: string; qty: number; price: number }[] }[] = []
     const cancellations: { external_id: string; action: string }[] = []
     process.env.COFFESKLAD_ENABLED = "true"
@@ -117,7 +122,9 @@ async function checkShopCycle(payload: Payload, userId: string, email: string) {
         return Response.json({ number: exports.at(-1)?.number })
       }
       if (url.endsWith("/api/public/orders-status")) {
-        return Response.json({ orders: [{ external_id: orderId, number: deliveryNumber, status: "delivered" }] })
+        return Response.json({ orders: visibleToWarehouse ? [{
+          external_id: orderId, number: deliveryNumber, status: warehouseStatus, total: warehouseTotal, paid: warehousePaid,
+        }] : [] })
       }
       if (url.endsWith("/api/public/catalog-sync")) return Response.json({ groups: [], items: [] })
       if (url.endsWith("/api/public/order-cancel")) {
@@ -155,6 +162,19 @@ async function checkShopCycle(payload: Payload, userId: string, email: string) {
     const mismatch = await runCoffeeskladStatusSync(payload)
     assert(mismatch.orderStatusesUpdated === 0 && mismatch.warnings.some((warning) => warning.includes("номер")), `Не выполнена сверка номера: ${JSON.stringify(mismatch)}`)
     deliveryNumber = orderNumber
+    warehousePaid = 959
+    const partial = await runCoffeeskladStatusSync(payload)
+    assert(!partial.shipmentsCredited && partial.warnings.length && (await getMyLoyalty()).available === 10, "Неполная оплата дала баллы")
+    warehousePaid = 960
+    warehouseTotal = 961
+    const changed = await runCoffeeskladStatusSync(payload)
+    assert(!changed.shipmentsCredited && changed.warnings.length && (await getMyLoyalty()).available === 10, "Суммы заказа не совпали")
+    warehouseTotal = 959.999997
+    const shipped = await runCoffeeskladStatusSync(payload)
+    assert(shipped.shipmentsCredited === 1 && (await getMyLoyalty()).available === 38, `Нет начисления за оплаченную отгрузку: ${JSON.stringify(shipped)}`)
+    assert((await readOrder()).status === "paid" && !shipped.orderStatusesUpdated, "Отгрузка изменила статус доставки")
+    assert((await runCoffeeskladStatusSync(payload)).shipmentsCredited === 0, "Дубль начисления за отгрузку")
+    warehouseStatus = "delivered"
     const delivery = await runCoffeeskladStatusSync(payload)
     assert(delivery.orderStatusesUpdated === 1, `Доставка не подтверждена: ${JSON.stringify(delivery)}`)
     assert((await runCoffeeskladStatusSync(payload)).orderStatusesUpdated === 0, "Доставка проведена повторно")
@@ -184,6 +204,13 @@ async function checkShopCycle(payload: Payload, userId: string, email: string) {
     orderId = String(direct.id)
     deliveryNumber = direct.orderId || ""
     assert((await readOrder()).coffeeskladSyncStatus === "synced" && exports.at(-1)?.external_id === orderId, "Оплаченный заказ из админки не попал в КофеСклад")
+    await payload.update({ collection: "orders", id: orderId, data: { status: "shipped" } })
+    visibleToWarehouse = false
+    const missing = await runCoffeeskladStatusSync(payload)
+    await reconcileMissingLoyaltyOperations(payload)
+    assert(missing.warnings.length && (await getMyLoyalty()).available === 50, "Начислены баллы без подтверждения склада")
+    warehousePaid = warehouseTotal = 1000
+    visibleToWarehouse = true
     assert((await runCoffeeskladStatusSync(payload)).orderStatusesUpdated === 1, "Не принята доставка заказа из админки")
     assert((await getMyLoyalty()).available === 100, "Не начислены 50 Б за заказ из админки")
   } finally {
@@ -680,9 +707,33 @@ async function main() {
     await expireLoyaltyPoints(payload)
     assert((await getLoyaltySnapshot(payload, concurrencyClientId)).balance === 0, "После снятия резерва просроченные баллы не сгорели")
 
+    // Simulate missed hooks without making an external payment or notifying the buyer.
+    const gap = await api.create({
+      collection: "orders",
+      data: { salesChannel: "retail", customerType: "individual", checkoutMode: "account", paymentMethod: "invoice",
+        paymentStatus: "pending", status: "new", subtotal: 100, discountAmount: 20, loyaltyPointsRedeemed: 20, total: 80,
+        deliveryMethod: "self_pickup", client: paymentClientId, customerFullName: testName, customerEmail: `payment-${testEmail}` },
+      overrideAccess: true,
+    })
+    await reserveLoyaltyPoints(payload, { clientId: paymentClientId, orderId: gap.id, amount: 20, coffeeSubtotal: 100 })
+    const unconfirmed = await reconcileMissingLoyaltyOperations(payload)
+    assert(!unconfirmed.errors.length && (await getLoyaltySnapshot(payload, paymentClientId)).reserved === 20, "Сверка списала баллы до оплаты")
+    const mailBefore = sentEmails.length
+    await pool.query("update orders set payment_status='paid', status='delivered' where id=$1", [gap.id])
+    const repairs = await Promise.all([reconcileMissingLoyaltyOperations(payload), reconcileMissingLoyaltyOperations(payload)])
+    const repaired = await getLoyaltySnapshot(payload, paymentClientId)
+    assert(repairs.every((r) => !r.errors.length) && repaired.balance === 12 && !repaired.reserved,
+      `Сверка должна списать 20 Б и начислить 2 Б один раз: ${JSON.stringify(repairs)}`)
+    assert(sentEmails.length === mailBefore && (await reconcileMissingLoyaltyOperations(payload)).checked === 0, "Повторная сверка создала дубли")
+    await pool.query("update orders set payment_status='refunded', status='returned' where id=$1", [gap.id])
+    const restored = await reconcileMissingLoyaltyOperations(payload)
+    assert(!restored.errors.length && (await getLoyaltySnapshot(payload, paymentClientId)).balance === 30, "Сверка не восстановила баланс после возврата")
+    assert((await reconcileMissingLoyaltyOperations(payload)).checked === 0, "Возврат попал в повторную сверку")
+
     await checkShopCycle(payload, socialAuthUserId, socialEmail)
     console.log(JSON.stringify({
       ok: true,
+      reconciliation: ["pending-preserved", "concurrent-repair", "no-duplicates", "refund-repair", "partial-payment", "total-mismatch", "paid-shipment", "repeat-shipment", "missing-warehouse-order"],
       checked: ["paid-delivered-accrual", "unpaid-delivered-rejection", "redemption", "refund", "paid-cancellation-refund", "pending-cancellation-release", "refund-expiry-extension", "expiry-reminder-7-days", "expiry-reminder-3-days", "partial-expiry", "expiry", "tier-boundaries", "balance-cap", "cap-expiry-extension", "cap-redelivery-after-spending", "notification-retry", "telegram-notification", "vk-notification", "yookassa-paid-finalization", "yookassa-cancel-release", "idempotent-reservation", "concurrent-reservation", "reservation-expiry-protection"],
       shopCycle: ["retail-session", "mixed-cart", "coffee-limit", "promo-exclusion", "payment-creation-failure", "receipt", "warehouse-export", "warehouse-outage", "automatic-retry", "warehouse-cancel", "disabled-integrations", "repeat-payment", "delivery-number", "repeat-delivery", "repeat-cancellation", "account-history", "refund-replay", "transaction-rollback", "late-payment", "cancelled-payment-retry", "admin-paid-export-and-delivery"],
       sentEmailCount: sentEmails.length,

@@ -36,7 +36,7 @@ SELECT number, created_at, status, payment_status, warehouse_status, warehouse_n
 FROM orders_with_points
 CROSS JOIN LATERAL (VALUES
   ('Доставка без начисления', status = 'delivered' AND payment_status = 'paid' AND goods > 0 AND accruals = 0),
-  ('Оплата без подтверждения доставки', payment_status = 'paid' AND NOT closed AND status <> 'delivered'),
+  ('Проверить отгрузку или доставку', payment_status = 'paid' AND NOT closed AND status <> 'delivered' AND accruals = 0),
   ('Проверить выгрузку в КофеСклад', payment_status = 'paid' AND NOT closed AND warehouse_status IN ('error', 'pending')),
   ('Сумма списания не совпала', payment_status = 'paid' AND NOT closed AND requested <> spent),
   ('Незакрытый резерв', reserved > 0 AND (closed OR payment_status IN ('paid', 'cancelled', 'failed'))),

@@ -25,7 +25,7 @@ function loadAfterChange(syncOrderToCoffeeskladById) {
     },
     '../admin/workspace': { orderWorkspaceBaseFilter: () => ({}) },
     '@/lib/loyalty': {
-      accrueLoyaltyForDeliveredOrder: async () => ({}),
+      accrueLoyaltyForOrder: async () => ({}),
       releaseLoyaltyReservation: async () => ({}),
       reverseLoyaltyForReturnedOrder: async () => ({}),
     },

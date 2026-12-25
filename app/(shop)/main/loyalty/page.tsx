@@ -43,7 +43,7 @@ export default function LoyaltyPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-[28px] font-black tracking-tight text-neutral-900">Мои бонусы</h1>
-        <p className="mt-1 text-[12px] text-neutral-400">Баллы равны рублям и начисляются после доставки заказа.</p>
+        <p className="mt-1 text-[12px] text-neutral-400">1 балл = 1 ₽. Баллы начисляются после полной оплаты и подтверждения отгрузки или доставки.</p>
       </div>
 
       <section className="rounded-3xl bg-[#5b328a] p-6 text-white shadow-[0_12px_35px_rgba(91,50,138,.18)] sm:p-8">

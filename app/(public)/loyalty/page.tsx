@@ -25,7 +25,7 @@ export default async function PublicLoyaltyPage() {
         <div className={blogStyles.heroContent}>
           <p className={blogStyles.heroLabel}>ПОКУПАТЕЛЯМ</p>
           <h1 className={blogStyles.heroTitle}>Бонусная программа</h1>
-          <p className={blogStyles.heroSubtitle}>Получайте баллы за доставленные розничные заказы и используйте их для оплаты кофе</p>
+          <p className={blogStyles.heroSubtitle}>Получайте баллы за оплаченные розничные заказы после отгрузки или доставки и используйте их для оплаты кофе</p>
         </div>
       </section>
 

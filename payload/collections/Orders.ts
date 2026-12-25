@@ -6,7 +6,7 @@ import { getCoffeeskladConfig, isCoffeeskladReady } from "@/lib/coffeesklad/conf
 import { retryCoffeeskladOrders } from "@/lib/coffeesklad/order-retry"
 import { canReadOperations, canRunIntegrations, getAllowedSalesChannels, operationsCreateAccess, operationsDeleteAccess, operationsUpdateAccess } from "../access/adminRoles"
 import { orderWorkspaceBaseFilter } from "../admin/workspace"
-import { accrueLoyaltyForDeliveredOrder, finalizeLoyaltyForPaidOrder, releaseLoyaltyReservation, reverseLoyaltyForReturnedOrder } from "@/lib/loyalty"
+import { accrueLoyaltyForOrder, finalizeLoyaltyForPaidOrder, releaseLoyaltyReservation, reverseLoyaltyForReturnedOrder } from "@/lib/loyalty"
 import { sendCdekTrackingEmail } from "@/lib/cdek-tracking-email"
 import { cancelOrderInCoffeesklad } from "@/lib/coffeesklad/cancel"
 import { syncOrderToCoffeeskladById } from "@/lib/coffeesklad/sync"
@@ -292,7 +292,7 @@ export const Orders: CollectionConfig = {
         if (doc.status === "delivered" && doc.paymentStatus === "paid") {
           await runOrderSideEffect(
             "Не удалось начислить баллы",
-            () => accrueLoyaltyForDeliveredOrder(req.payload, doc, req),
+            () => accrueLoyaltyForOrder(req.payload, doc, req),
           )
         }
         if (closed || ["cancelled", "failed", "refunded"].includes(doc.paymentStatus)) {

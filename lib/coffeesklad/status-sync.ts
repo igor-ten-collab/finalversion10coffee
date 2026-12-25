@@ -4,8 +4,8 @@
 // 1. Цены и наличие: КофеСклад /api/public/catalog → варианты (price, isAvailable)
 //    по артикулам sku/skuGround. Видимость товара (isVisible) синхронизация НЕ
 //    трогает: главенство — за галочкой «видим в каталоге» в админке сайта.
-// 2. Принимаем только доставку уже оплаченного розничного заказа.
-// Платёж подтверждает сайт, номера сверяются с результатом выгрузки.
+// 2. Подтверждённая отгрузка даёт право на баллы. Статус доставки
+// меняем только при фактической доставке. Оплату подтверждает сайт.
 
 import type { Payload, Where } from "payload"
 import { importCoffeeskladCatalog, type CatalogImportOptions, type CatalogImportResult } from "./catalog-import"
@@ -35,6 +35,7 @@ interface CoffeeskladOrderStatus {
   external_id: string
   status: string
   paid: number
+  total: number
 }
 
 const awaitingDelivery: Where = {
@@ -50,16 +51,18 @@ const awaitingDelivery: Where = {
 async function syncRetailDeliveries(payload: Payload, baseUrl: string, headers: Record<string, string>, result: CoffeeskladStatusSyncResult) {
   let afterId = 0
   let remote: Map<string, CoffeeskladOrderStatus | null> | undefined
+  const numbers = new Set<string>()
+  const duplicates = new Set<string>()
   while (true) {
     const page = await payload.find({
       collection: "orders",
       where: { and: [awaitingDelivery, { id: { greater_than: afterId } }] },
-      select: { orderId: true, coffeeskladOrderNumber: true },
+      select: { orderId: true, coffeeskladOrderNumber: true, total: true, client: true },
       sort: "id", limit: 200, depth: 0, overrideAccess: true,
     })
     if (!page.docs.length) return
     if (!remote) {
-      const response = await fetch(`${baseUrl}/api/public/orders-status`, { headers, signal: AbortSignal.timeout(20000) })
+      const response = await fetch(`${baseUrl}/api/public/orders-status`, { headers, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(20000) })
       if (!response.ok) throw new Error(`orders-status: HTTP ${response.status}`)
       const { orders } = await response.json() as { orders: CoffeeskladOrderStatus[] }
       if (!Array.isArray(orders)) throw new Error("КофеСклад не вернул список статусов")
@@ -67,6 +70,9 @@ async function syncRetailDeliveries(payload: Payload, baseUrl: string, headers: 
       for (const order of orders) {
         const id = String(order.external_id || "")
         if (id) remote.set(id, remote.has(id) ? null : order)
+        const number = String(order.number || "")
+        if (numbers.has(number)) duplicates.add(number)
+        numbers.add(number)
       }
     }
     for (const order of page.docs) {
@@ -76,13 +82,32 @@ async function syncRetailDeliveries(payload: Payload, baseUrl: string, headers: 
         result.warnings.push(`Заказ ${order.orderId}: несколько связей в КофеСклад`)
         continue
       }
-      if (linked?.status !== "delivered") continue
+      if (!linked) {
+        if (order.client) result.warnings.push(`Заказ ${order.orderId}: нет в ответе КофеСклада, требуется сверка`)
+        continue
+      }
+      if (linked.status !== "delivered" && linked.status !== "shipped") continue
       const expected = order.coffeeskladOrderNumber || order.orderId
-      if (!expected || String(linked.number || "") !== expected) {
+      if (!expected || String(linked.number || "") !== expected || duplicates.has(expected)) {
         result.warnings.push(`Заказ ${order.orderId}: номер в КофеСклад не совпадает`)
         continue
       }
       try {
+        if (linked.status === "shipped") {
+          if (!order.client) continue
+          const kopecks = Math.round(Number(order.total) * 100)
+          if (!(kopecks > 0) || Math.round(Number(linked.total) * 100) !== kopecks || Math.round(Number(linked.paid) * 100) !== kopecks) {
+            result.warnings.push(`Заказ ${order.orderId}: не совпала сумма или оплата отгрузки`)
+            continue
+          }
+          const { reconcilePaidShipment } = await import("../loyalty-reconciliation")
+          const credited = await reconcilePaidShipment(payload, order.id, {
+            clientId: typeof order.client === "object" ? order.client.id : order.client,
+            number: expected, kopecks,
+          })
+          if (credited) result.shipmentsCredited++
+          continue
+        }
         // Recheck the local state after the HTTP request. A cancellation or
         // refund in the meantime must not be overwritten by a stale delivery.
         const updated = await payload.update({
@@ -94,7 +119,7 @@ async function syncRetailDeliveries(payload: Payload, baseUrl: string, headers: 
         if (updated.errors.length) throw new Error(updated.errors[0].message)
         result.orderStatusesUpdated += updated.docs.length
       } catch (error) {
-        result.errors.push(`Заказ ${order.orderId}: ${error instanceof Error ? error.message : "Ошибка подтверждения доставки"}`)
+        result.errors.push(`Заказ ${order.orderId}: ${error instanceof Error ? error.message : "Ошибка сверки с КофеСкладом"}`)
       }
     }
     if (!page.hasNextPage) return
@@ -109,6 +134,7 @@ export interface CoffeeskladStatusSyncResult {
   availabilityUpdated: number
   visibilityUpdated: number
   orderStatusesUpdated: number
+  shipmentsCredited: number
   createdProducts: number
   updatedProducts: number
   addedVariants: number
@@ -128,6 +154,7 @@ function emptyCoffeeskladStatusSyncResult(): CoffeeskladStatusSyncResult {
     availabilityUpdated: 0,
     visibilityUpdated: 0,
     orderStatusesUpdated: 0,
+    shipmentsCredited: 0,
     createdProducts: 0,
     updatedProducts: 0,
     addedVariants: 0,

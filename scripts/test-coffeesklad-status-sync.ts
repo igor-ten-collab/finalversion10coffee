@@ -142,6 +142,40 @@ test("delivery requires a unique link and matching number, even when the catalog
   assert.deepEqual(result.errors, ["catalog-sync: HTTP 503"])
 })
 
+test("paid shipments require a unique warehouse number and a matching full payment", async (t) => {
+  useCoffeeskladFixture(t)
+  const catalog = globalThis.fetch
+  const shipped = { status: "shipped", total: 1300, paid: 1300 }
+  globalThis.fetch = async (input, init) => String(input).endsWith("/orders-status")
+    ? Response.json({ orders: [
+      { ...shipped, external_id: "1", number: "A" },
+      { ...shipped, external_id: "99", number: "A" },
+      { ...shipped, external_id: "2", number: "B", paid: 1299.99 },
+      { ...shipped, external_id: "3", number: "C", total: 1300.01 },
+    ] })
+    : catalog(input, init)
+  const payload = {
+    find: async ({ collection }: { collection: string }) => ({
+      docs: collection === "orders"
+        ? ["A", "B", "C", "D"].map((orderId, i) => ({ id: i + 1, orderId, client: 11, total: 1300 }))
+        : [],
+    }),
+    update: async () => assert.fail("shipment must not mark the order delivered"),
+  } as unknown as Payload
+  const result = await runCoffeeskladStatusSync(payload, {
+    acquireLock: async () => acquiredLock(),
+    importCatalog: async () => importResult(),
+  })
+  assert.deepEqual(result.errors, [])
+  assert.equal(result.shipmentsCredited, 0)
+  assert.equal(result.orderStatusesUpdated, 0)
+  assert.equal(result.warnings.length, 4)
+  assert.match(result.warnings[0], /номер/)
+  assert.match(result.warnings[1], /оплата/)
+  assert.match(result.warnings[2], /сумма/)
+  assert.match(result.warnings[3], /нет в ответе/)
+})
+
 test("status worker skips import when another sync holds the lock", async (t) => {
   useCoffeeskladFixture(t)
   let imports = 0

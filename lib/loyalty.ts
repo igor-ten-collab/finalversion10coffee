@@ -351,6 +351,11 @@ export async function finalizeLoyaltyForPaidOrder(
     const entry = reservation.docs[0] as unknown as Operation | undefined
     const redemption = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
     if (redemption.totalDocs) {
+      const spent = redemption.docs[0] as unknown as Operation
+      if (asId(spent.client) !== clientId || spent.type !== "redemption" || Number(spent.amount) !== -redeemed
+        || (entry && (asId(entry.client) !== clientId || entry.type !== "reservation" || Number(entry.amount) !== -redeemed))) {
+        throw new Error(`Проверьте владельца и сумму списания для заказа ${orderId}`)
+      }
       // Recover from a process interruption between creation of the immutable
       // redemption entry and release of its temporary reservation.
       if (entry?.id && entry.status === "pending") {
@@ -388,7 +393,12 @@ export async function releaseLoyaltyReservation(payload: Payload, orderId: Id, r
   })
 }
 
-export async function accrueLoyaltyForDeliveredOrder(payload: Payload, order: Record<string, unknown>, req?: PayloadRequest) {
+export async function accrueLoyaltyForOrder(
+  payload: Payload,
+  order: Record<string, unknown>,
+  req?: PayloadRequest,
+  { notify = true, confirmedShipment = false }: { notify?: boolean; confirmedShipment?: boolean } = {},
+) {
   const clientId = asId(order.client); const orderId = asId(order.id)
   const orderNumber = String(order.orderId || orderId)
   if (
@@ -396,7 +406,8 @@ export async function accrueLoyaltyForDeliveredOrder(payload: Payload, order: Re
     || !orderId
     || order.salesChannel !== "retail"
     || order.customerType !== "individual"
-    || order.status !== "delivered"
+    || order.status === "cancelled" || order.status === "returned"
+    || (order.status !== "delivered" && !confirmedShipment)
     || order.paymentStatus !== "paid"
   ) return
   const settings = await getLoyaltySettings(payload, req)
@@ -407,11 +418,23 @@ export async function accrueLoyaltyForDeliveredOrder(payload: Payload, order: Re
   const raw = Math.floor(moneyPaidForGoods * (tier?.percent || 0) / 100)
   const key = `accrual:${orderId}`
   let notificationAmount = 0
+  let created = false
   await withLoyaltyClientLock(clientId, req, async () => {
-    const previous = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
+    const previous = await payload.find({
+      collection: "loyalty-operations", req, overrideAccess: true, depth: 0, limit: 2,
+      where: { or: [{ idempotencyKey: { equals: key } }, { and: [{ order: { equals: orderId } }, { type: { equals: "accrual" } }] }] },
+    })
     const previousEntry = previous.docs[0] as unknown as Operation | undefined
     if (previousEntry) {
-      notificationAmount = Math.max(0, Number(previousEntry.amount) || 0)
+      if (previous.totalDocs !== 1 || asId(previousEntry.client) !== clientId || previousEntry.type !== "accrual") {
+        throw new Error(`Проверьте владельца и количество начислений для заказа ${orderId}`)
+      }
+      // An existing journal entry can be a manual correction. Only retry
+      // notifications that were actually attempted and failed.
+      if (notify && (await getPool().query(
+        "select 1 from loyalty_notification_deliveries where notification_key=$1 and client_id=$2 and status='failed' limit 1",
+        [key, clientId],
+      )).rowCount) notificationAmount = Math.max(0, Number(previousEntry.amount) || 0)
       return
     }
 
@@ -436,23 +459,29 @@ export async function accrueLoyaltyForDeliveredOrder(payload: Payload, order: Re
       data: {
         client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "accrual",
         amount, status: "active", expiresAt: amount ? expiresAt : null, idempotencyKey: key,
-        note: amount ? `Начисление ${tier?.percent || 0}% после доставки заказа`
+        note: amount ? `Начисление ${tier?.percent || 0}% после ${confirmedShipment ? "отгрузки" : "доставки"} заказа`
           : raw ? "Срок баллов продлён. Достигнут лимит баланса" : "Срок баллов продлён",
       },
     })
+    created = true
     notificationAmount = amount
   })
 
   // Delivery records make this retry-safe: already sent channels are skipped,
   // while failed channels can be attempted again by the reconciliation cron.
-  if (notificationAmount > 0) {
-    await notifyLoyaltyClient(payload, clientId, {
-      key,
-      title: "Начислены баллы",
-      message: `За доставленный заказ №${orderNumber} начислено ${notificationAmount.toLocaleString("ru-RU")} Б.`,
-      data: { type: "accrual", amount: notificationAmount, orderId, orderNumber },
-    })
+  if (notify && notificationAmount > 0) {
+    await notifyOrderAccrual(payload, clientId, orderId, orderNumber, notificationAmount)
   }
+  return created ? notificationAmount : 0
+}
+
+export async function notifyOrderAccrual(payload: Payload, clientId: Id, orderId: string, orderNumber: string, amount: number) {
+  await notifyLoyaltyClient(payload, clientId, {
+    key: `accrual:${orderId}`,
+    title: "Начислены баллы",
+    message: `За заказ №${orderNumber} начислено ${amount.toLocaleString("ru-RU")} Б.`,
+    data: { type: "accrual", amount, orderId, orderNumber },
+  })
 }
 
 export async function sendLoyaltyExpiryReminders(payload: Payload): Promise<{ remindedClients: number }> {
@@ -500,7 +529,7 @@ export async function reconcileDeliveredLoyaltyOrders(payload: Payload): Promise
   while (true) {
     const orders = await payload.find({ collection: "orders", where, sort: "id", limit: 200, page, depth: 0, overrideAccess: true })
     for (const order of orders.docs as unknown as Record<string, unknown>[]) {
-      await accrueLoyaltyForDeliveredOrder(payload, order)
+      await accrueLoyaltyForOrder(payload, order)
       checked += 1
     }
     if (!orders.hasNextPage) break

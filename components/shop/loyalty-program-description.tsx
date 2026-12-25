@@ -17,7 +17,7 @@ export function LoyaltyProgramDescription({ rules }: { rules: LoyaltyProgramRule
         </div>
         <div>
           <h3 className={styles.itemTitle}>Когда начисляются</h3>
-          <p className={styles.paragraph}>Баллы начисляются после доставки оплаченного розничного заказа. Чем больше сумма товаров в заказе, тем выше кэшбэк.</p>
+          <p className={styles.paragraph}>Баллы начисляются один раз после полной оплаты и подтверждения отгрузки или доставки. Кэшбэк рассчитывается от стоимости товаров после скидок без учёта доставки.</p>
           <div className={styles.tiers}>
             {rules.tiers.map((tier) => <span key={tier.minSubtotal} className={styles.tier}>от {tier.minSubtotal.toLocaleString("ru-RU")} ₽ — {tier.percent}%</span>)}
           </div>
@@ -32,7 +32,7 @@ export function LoyaltyProgramDescription({ rules }: { rules: LoyaltyProgramRule
         </div>
         <div>
           <h3 className={styles.itemTitle}>Срок действия</h3>
-          <p className={styles.paragraph}>Баллы действуют {rules.expiryDays} дней. Новый доставленный и оплаченный заказ продлевает срок действия накопленных баллов.</p>
+          <p className={styles.paragraph}>Баллы действуют {rules.expiryDays} дней. Каждое новое начисление за заказ продлевает срок действия накопленных баллов.</p>
         </div>
         <div>
           <h3 className={styles.itemTitle}>Если заказ отменён или возвращён</h3>

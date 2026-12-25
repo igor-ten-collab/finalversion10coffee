@@ -1274,7 +1274,7 @@ function statusFixture(orders, remote = {}, config = {}, locked = true) {
     'payload/admin/workspace': {},
     'lib/cdek-tracking-email': {},
     'lib/loyalty': {
-      accrueLoyaltyForDeliveredOrder: async () => { loyalty.push('delivered') },
+      accrueLoyaltyForOrder: async () => { loyalty.push('delivered') },
       releaseLoyaltyReservation: async () => { loyalty.push('release') },
       reverseLoyaltyForReturnedOrder: async () => { loyalty.push('reverse') },
     },

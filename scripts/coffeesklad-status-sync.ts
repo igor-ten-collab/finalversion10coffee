@@ -13,7 +13,13 @@ async function main() {
   const payload = await getPayload({ config: configModule.default })
   const result = await runCoffeeskladStatusSync(payload)
   console.log(JSON.stringify(result, null, 2))
-  process.exit(result.ok ? 0 : 1)
+  if (!result.skipped) {
+    const { reconcileMissingLoyaltyOperations } = await import("../lib/loyalty-reconciliation")
+    const loyalty = await reconcileMissingLoyaltyOperations(payload)
+    console.log("[loyalty]", JSON.stringify(loyalty))
+    if (loyalty.errors.length) process.exitCode = 1
+  }
+  process.exit(result.ok && !process.exitCode ? 0 : 1)
 }
 
 main()
