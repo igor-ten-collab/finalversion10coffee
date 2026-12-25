@@ -4,11 +4,10 @@
 // 1. Цены и наличие: КофеСклад /api/public/catalog → варианты (price, isAvailable)
 //    по артикулам sku/skuGround. Видимость товара (isVisible) синхронизация НЕ
 //    трогает: главенство — за галочкой «видим в каталоге» в админке сайта.
-// 2. Статусы заказов: КофеСклад /api/public/orders-status → orders.status по
-//    external_id. Временно отключено (SYNC_ORDER_STATUSES = false): до полной
-//    настройки КофеСклад статусы заказов на сайте задаёт МойСклад.
+// 2. Принимаем только доставку уже оплаченного розничного заказа.
+// Платёж подтверждает сайт, номера сверяются с результатом выгрузки.
 
-import type { Payload } from "payload"
+import type { Payload, Where } from "payload"
 import { importCoffeeskladCatalog, type CatalogImportOptions, type CatalogImportResult } from "./catalog-import"
 import type { CoffeeskladCatalogItem } from "./catalog-model"
 import type { CoffeeskladCatalogGroup } from "./catalog-taxonomy"
@@ -17,17 +16,6 @@ import {
   acquireCoffeeskladSyncLock,
   type CoffeeskladSyncLock,
 } from "./sync-lock"
-
-// Статус заказа в КофеСклад → статус заказа на сайте
-const ORDER_STATUS_MAP: Record<string, string> = {
-  new: "new",
-  confirmed: "confirmed",
-  assembled: "ready",
-  shipped: "shipped",
-  delivered: "delivered",
-  paid: "paid",
-  cancelled: "cancelled",
-}
 
 type CatalogItem = CoffeeskladCatalogItem & { stock: number }
 
@@ -47,6 +35,70 @@ interface CoffeeskladOrderStatus {
   external_id: string
   status: string
   paid: number
+}
+
+const awaitingDelivery: Where = {
+  and: [
+    { salesChannel: { equals: "retail" } },
+    { customerType: { equals: "individual" } },
+    { paymentStatus: { equals: "paid" } },
+    { coffeeskladSyncStatus: { equals: "synced" } },
+    { status: { not_in: ["delivered", "cancelled", "returned"] } },
+  ],
+}
+
+async function syncRetailDeliveries(payload: Payload, baseUrl: string, headers: Record<string, string>, result: CoffeeskladStatusSyncResult) {
+  let afterId = 0
+  let remote: Map<string, CoffeeskladOrderStatus | null> | undefined
+  while (true) {
+    const page = await payload.find({
+      collection: "orders",
+      where: { and: [awaitingDelivery, { id: { greater_than: afterId } }] },
+      select: { orderId: true, coffeeskladOrderNumber: true },
+      sort: "id", limit: 200, depth: 0, overrideAccess: true,
+    })
+    if (!page.docs.length) return
+    if (!remote) {
+      const response = await fetch(`${baseUrl}/api/public/orders-status`, { headers, signal: AbortSignal.timeout(20000) })
+      if (!response.ok) throw new Error(`orders-status: HTTP ${response.status}`)
+      const { orders } = await response.json() as { orders: CoffeeskladOrderStatus[] }
+      if (!Array.isArray(orders)) throw new Error("КофеСклад не вернул список статусов")
+      remote = new Map()
+      for (const order of orders) {
+        const id = String(order.external_id || "")
+        if (id) remote.set(id, remote.has(id) ? null : order)
+      }
+    }
+    for (const order of page.docs) {
+      afterId = order.id
+      const linked = remote.get(String(order.id))
+      if (linked === null) {
+        result.warnings.push(`Заказ ${order.orderId}: несколько связей в КофеСклад`)
+        continue
+      }
+      if (linked?.status !== "delivered") continue
+      const expected = order.coffeeskladOrderNumber || order.orderId
+      if (!expected || String(linked.number || "") !== expected) {
+        result.warnings.push(`Заказ ${order.orderId}: номер в КофеСклад не совпадает`)
+        continue
+      }
+      try {
+        // Recheck the local state after the HTTP request. A cancellation or
+        // refund in the meantime must not be overwritten by a stale delivery.
+        const updated = await payload.update({
+          collection: "orders",
+          where: { and: [awaitingDelivery, { id: { equals: order.id } }, { orderId: { equals: order.orderId } }] },
+          data: { status: "delivered" },
+          depth: 0, overrideAccess: true,
+        })
+        if (updated.errors.length) throw new Error(updated.errors[0].message)
+        result.orderStatusesUpdated += updated.docs.length
+      } catch (error) {
+        result.errors.push(`Заказ ${order.orderId}: ${error instanceof Error ? error.message : "Ошибка подтверждения доставки"}`)
+      }
+    }
+    if (!page.hasNextPage) return
+  }
 }
 
 export interface CoffeeskladStatusSyncResult {
@@ -124,6 +176,13 @@ async function runCoffeeskladStatusSyncLocked(
 
   const headers = { "x-api-key": config.apiKey }
 
+  // A catalog conflict must not block a delivery or its loyalty accrual.
+  try {
+    await syncRetailDeliveries(payload, config.baseUrl, headers, result)
+  } catch (error) {
+    result.errors.push(error instanceof Error ? error.message : "Не удалось получить статусы заказов")
+  }
+
   // ---------- 1. таксономия, скрытые товары, фасовки, цены и наличие ----------
   try {
     const res = await fetch(`${config.baseUrl}/api/public/catalog-sync`, {
@@ -144,7 +203,7 @@ async function runCoffeeskladStatusSyncLocked(
     result.createdCategories = imported.createdCategories
     result.updatedCategories = imported.updatedCategories
     result.movedProducts = imported.movedProducts
-    result.warnings = imported.warnings
+    result.warnings.push(...imported.warnings)
     if (imported.conflicts.length) {
       result.errors.push(...imported.conflicts)
       return { ...result, ok: false }
@@ -202,42 +261,6 @@ async function runCoffeeskladStatusSyncLocked(
     }
   } catch (error) {
     result.errors.push(error instanceof Error ? error.message : "Не удалось синхронизировать каталог")
-  }
-
-  // ---------- 2. статусы заказов ----------
-  // Отключено до полной настройки КофеСклад: статусы заказов на сайте задаёт
-  // МойСклад (moysklad status scheduler). Вернуть SYNC_ORDER_STATUSES = true,
-  // когда главенство над статусами перейдёт КофеСкладу.
-  const SYNC_ORDER_STATUSES: boolean = false
-  if (SYNC_ORDER_STATUSES) try {
-    const res = await fetch(`${config.baseUrl}/api/public/orders-status`, { headers, signal: AbortSignal.timeout(20000) })
-    if (!res.ok) throw new Error(`orders-status: HTTP ${res.status}`)
-    const { orders } = await res.json() as { orders: CoffeeskladOrderStatus[] }
-    const byExternalId = new Map(orders.filter((o) => o.external_id).map((o) => [o.external_id, o]))
-
-    const siteOrders = await payload.find({
-      collection: "orders",
-      where: { status: { not_in: ["delivered", "cancelled", "returned"] } },
-      limit: 500,
-      depth: 0,
-      overrideAccess: true,
-    })
-
-    for (const siteOrder of siteOrders.docs) {
-      const linked = byExternalId.get(String(siteOrder.id))
-      if (!linked) continue
-      const nextStatus = ORDER_STATUS_MAP[linked.status]
-      if (!nextStatus || nextStatus === siteOrder.status) continue
-      await payload.update({
-        collection: "orders",
-        id: siteOrder.id,
-        data: { status: nextStatus } as Record<string, unknown>,
-        overrideAccess: true,
-      })
-      result.orderStatusesUpdated++
-    }
-  } catch (error) {
-    result.errors.push(error instanceof Error ? error.message : "Не удалось синхронизировать статусы заказов")
   }
 
   result.ok = result.errors.length === 0

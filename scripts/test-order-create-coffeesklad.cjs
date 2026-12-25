@@ -31,6 +31,8 @@ function loadAfterChange(syncOrderToCoffeeskladById) {
     },
     '@/lib/cdek-tracking-email': { sendCdekTrackingEmail: async () => ({ sent: true }) },
     '@/lib/coffeesklad/cancel': { cancelOrderInCoffeesklad: async () => ({ success: true }) },
+    '@/lib/coffeesklad/config': { getCoffeeskladConfig: () => ({}), isCoffeeskladReady: () => false },
+    '@/lib/coffeesklad/order-retry': {},
     '@/lib/coffeesklad/sync': { syncOrderToCoffeeskladById },
   }
   const filename = 'payload/collections/Orders.ts'

@@ -5,8 +5,7 @@ import { createYooKassaPayment, getYooKassaPayment } from "@/lib/payments/yookas
 import { buildYooKassaReceiptItems } from "@/lib/payments/yookassa-receipt"
 import { verifyOrderPaymentToken } from "@/lib/payments/order-payment-token"
 import { sendPaidOrderConfirmation } from "@/lib/payments/paid-order-email"
-import { refreshYooKassaOrderPayment } from "@/lib/payments/yookassa-order-status"
-import { syncOrderToMoyskladById } from "@/lib/moysklad/order-retry"
+import { exportPaidRetailOrder, refreshYooKassaOrderPayment } from "@/lib/payments/yookassa-order-status"
 
 export const dynamic = "force-dynamic"
 
@@ -18,13 +17,15 @@ export async function POST(request: NextRequest) {
   const payload = await getPayload({ config })
   const order = await payload.findByID({ collection: "orders", id: orderId, depth: 0, overrideAccess: true })
   if (!order || order.paymentMethod !== "yookassa") return NextResponse.json({ ok: false, error: "Заказ не найден" }, { status: 404 })
+  if (order.paymentStatus === "refunded" || order.status === "returned") {
+    return NextResponse.json({ ok: false, error: "По этому заказу оформлен возврат" }, { status: 409 })
+  }
+  if (Number(order.loyaltyPointsRedeemed) > 0 &&
+    (order.status === "cancelled" || ["failed", "cancelled"].includes(order.paymentStatus || ""))) {
+    return NextResponse.json({ ok: false, error: "Резерв баллов снят. Оформите заказ заново." }, { status: 409 })
+  }
   if (order.paymentStatus === "paid") {
-    if (order.moyskladSyncStatus !== "synced" || !order.moyskladCustomerOrderId) {
-      const sync = await syncOrderToMoyskladById(payload, order.id)
-      if ("error" in sync && sync.error) {
-        console.error(`[Order ${order.orderId || order.id}] Не удалось выгрузить оплаченный заказ в МойСклад: ${sync.error}`)
-      }
-    }
+    await exportPaidRetailOrder(payload, order)
     const email = await sendPaidOrderConfirmation(payload, order.id)
     if (!email.sent) console.error(`[Order ${order.orderId || order.id}] Не отправлено письмо об оплате: ${email.error}`)
     return NextResponse.json({ ok: true, status: "paid" })
@@ -60,6 +61,7 @@ export async function POST(request: NextRequest) {
     receiptItems: buildYooKassaReceiptItems({
       items: order.items,
       discountAmount: order.discountAmount,
+      loyaltyPointsRedeemed: order.loyaltyPointsRedeemed,
       deliveryCost: order.deliveryCost,
       vatRate: order.vatRate,
       vatCustomRate: order.vatCustomRate,

@@ -29,11 +29,14 @@ function formatDate(value: string | null) {
 
 export default function LoyaltyPage() {
   const [data, setData] = useState<MyLoyaltyData | null>(null)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    void getMyLoyalty().then(setData).catch(() => setData(null))
-  }, [])
+    if (failed) return
+    void getMyLoyalty().then(setData).catch(() => setFailed(true))
+  }, [failed])
 
+  if (failed) return <p role="alert">Не удалось загрузить баланс. <button className="font-bold underline" onClick={() => setFailed(false)}>Повторить</button></p>
   if (!data) return <div className="flex min-h-60 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-[#5b328a]" /></div>
 
   return (
@@ -53,6 +56,7 @@ export default function LoyaltyPage() {
         </div>
         <div className="mt-6 grid gap-3 border-t border-white/15 pt-5 text-sm sm:grid-cols-2">
           <p className="text-white/75">Всего баллов: <span className="font-bold text-white">{data.balance.toLocaleString("ru-RU")} Б</span></p>
+          {data.reserved > 0 && <p className="text-white/75">В резерве до оплаты: <span className="font-bold text-white">{data.reserved.toLocaleString("ru-RU")} Б</span></p>}
           <p className="text-white/75">Срок действия: <span className="font-bold text-white">{formatDate(data.expiresAt)}</span></p>
         </div>
       </section>
@@ -71,7 +75,13 @@ export default function LoyaltyPage() {
                 <p className="mt-1 truncate text-xs text-neutral-400">{operation.orderNumber ? `Заказ ${operation.orderNumber} · ` : ""}{formatDate(operation.createdAt)} · {statusLabel[operation.status] || operation.status}</p>
                 {operation.note && <p className="mt-1 text-xs text-neutral-500">{operation.note}</p>}
               </div>
-              <strong className={operation.amount >= 0 ? "shrink-0 text-sm text-emerald-600" : "shrink-0 text-sm text-neutral-900"}>{operation.amount >= 0 ? "+" : ""}{operation.amount.toLocaleString("ru-RU")} Б</strong>
+              {operation.type === "reservation" ? (
+                <span className="shrink-0 text-sm text-neutral-500">
+                  {operation.status === "released" ? "Резерв снят" : "В резерве"} · {Math.abs(operation.amount).toLocaleString("ru-RU")} Б
+                </span>
+              ) : (
+                <strong className={operation.amount > 0 ? "shrink-0 text-sm text-emerald-600" : "shrink-0 text-sm text-neutral-900"}>{operation.amount > 0 ? "+" : ""}{operation.amount.toLocaleString("ru-RU")} Б</strong>
+              )}
             </div>)}
           </div>
         )}

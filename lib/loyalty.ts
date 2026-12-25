@@ -1,4 +1,5 @@
-import type { Payload, Where } from "payload"
+import type { Payload, PayloadRequest, Where } from "payload"
+import { sql, type PostgresAdapter } from "@payloadcms/db-postgres"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getPool } from "@/lib/db"
 import { listSocialIdentityRecords } from "@/lib/auth/local"
@@ -25,10 +26,19 @@ type LoyaltyNotification = {
   data: Record<string, string | number>
 }
 
-async function withLoyaltyClientLock<T>(clientId: Id, operation: () => Promise<T>): Promise<T> {
+async function withLoyaltyClientLock<T>(clientId: Id, req: PayloadRequest | undefined, operation: () => Promise<T>): Promise<T> {
   const normalizedClientId = asRelationshipId(clientId)
-  const connection = await getPool().connect()
   const lockKey = `loyalty-client:${normalizedClientId}`
+  // Orders.afterChange runs before COMMIT. Use the same transaction for the
+  // client lock and the journal, including the FK check against the order.
+  if (req?.transactionID) {
+    const adapter = req.payload.db
+    const db = adapter.sessions?.[await req.transactionID]?.db as PostgresAdapter["sessions"][string]["db"] | undefined
+    if (!db) throw new Error("Транзакция заказа уже завершена")
+    await adapter.execute({ db, sql: sql`select pg_advisory_xact_lock(hashtext(${lockKey}))` })
+    return operation()
+  }
+  const connection = await getPool().connect()
   try {
     await connection.query("select pg_advisory_lock(hashtext($1))", [lockKey])
     return await operation()
@@ -38,13 +48,15 @@ async function withLoyaltyClientLock<T>(clientId: Id, operation: () => Promise<T
   }
 }
 
-async function findAllLoyaltyOperations(payload: Payload, where: Where): Promise<Operation[]> {
+async function findAllLoyaltyOperations(payload: Payload, where: Where, req?: PayloadRequest): Promise<Operation[]> {
   const docs: Operation[] = []
   let page = 1
   while (true) {
     const result = await payload.find({
       collection: "loyalty-operations",
+      req,
       where,
+      sort: "id",
       limit: 500,
       page,
       depth: 0,
@@ -193,23 +205,23 @@ async function notifyLoyaltyClient(payload: Payload, clientId: Id, notification:
   }
 }
 
-export async function getLoyaltySettings(payload: Payload): Promise<Required<Omit<Settings, "tiers">> & { tiers: { minSubtotal: number; percent: number }[] }> {
-  const settings = await payload.findGlobal({ slug: "loyalty-settings", depth: 0, overrideAccess: true }) as Settings
+export async function getLoyaltySettings(payload: Payload, req?: PayloadRequest): Promise<Required<Omit<Settings, "tiers">> & { tiers: { minSubtotal: number; percent: number }[] }> {
+  const settings = await payload.findGlobal({ slug: "loyalty-settings", req, depth: 0, overrideAccess: true }) as Settings
   return {
     enabled: settings.enabled === true,
     expiryDays: Math.max(1, Number(settings.expiryDays) || 60),
-    balanceCap: Math.max(0, Number(settings.balanceCap) || 5000),
-    maxRedemptionPercent: Math.min(100, Math.max(0, Number(settings.maxRedemptionPercent) || 20)),
+    balanceCap: Math.max(0, Number(settings.balanceCap ?? 5000)),
+    maxRedemptionPercent: Math.min(100, Math.max(0, Number(settings.maxRedemptionPercent ?? 20))),
     tiers: (settings.tiers?.length ? settings.tiers : [{ minSubtotal: 0, percent: 3 }, { minSubtotal: 1000, percent: 5 }, { minSubtotal: 5000, percent: 12 }])
       .map((tier) => ({ minSubtotal: Math.max(0, Number(tier.minSubtotal) || 0), percent: Math.max(0, Number(tier.percent) || 0) }))
       .sort((a, b) => a.minSubtotal - b.minSubtotal),
   }
 }
 
-export async function getLoyaltySnapshot(payload: Payload, clientId: Id): Promise<LoyaltySnapshot> {
-  const settings = await getLoyaltySettings(payload)
+export async function getLoyaltySnapshot(payload: Payload, clientId: Id, req?: PayloadRequest): Promise<LoyaltySnapshot> {
+  const settings = await getLoyaltySettings(payload, req)
   if (!settings.enabled) return { enabled: false, balance: 0, reserved: 0, available: 0, expiresAt: null, maxRedemptionPercent: settings.maxRedemptionPercent }
-  const operations = await findAllLoyaltyOperations(payload, { client: { equals: clientId } })
+  const operations = await findAllLoyaltyOperations(payload, { client: { equals: clientId } }, req)
   // Expired source entries remain part of the immutable journal and are offset
   // by a separate expiry operation. Including both preserves correct balances
   // after older points have been partially redeemed.
@@ -221,7 +233,7 @@ export async function getLoyaltySnapshot(payload: Payload, clientId: Id): Promis
     .map((entry) => entry.expiresAt)
     .filter((value): value is string => Boolean(value))
     .sort()
-  return { enabled: true, balance, reserved, available: Math.max(0, balance - reserved), expiresAt: expiries.at(0) || null, maxRedemptionPercent: settings.maxRedemptionPercent }
+  return { enabled: true, balance, reserved, available: Math.max(0, balance - reserved), expiresAt: balance ? expiries.at(0) || null : null, maxRedemptionPercent: settings.maxRedemptionPercent }
 }
 
 export async function expireLoyaltyPoints(payload: Payload): Promise<{ expiredClients: number }> {
@@ -244,7 +256,7 @@ export async function expireLoyaltyPoints(payload: Payload): Promise<{ expiredCl
     const expirationKey = `expiry:${clientId}:${latestDueDate}`
     let amount = 0
     let shouldNotify = false
-    await withLoyaltyClientLock(clientId, async () => {
+    await withLoyaltyClientLock(clientId, undefined, async () => {
       const operations = await findAllLoyaltyOperations(payload, { client: { equals: clientId } })
       // Do not burn points that are attached to an unfinished payment. The
       // payment reconciliation job will either finalize or release the
@@ -304,11 +316,12 @@ export async function expireLoyaltyPoints(payload: Payload): Promise<{ expiredCl
 export async function reserveLoyaltyPoints(payload: Payload, params: { clientId: Id; orderId: Id; amount: number; coffeeSubtotal: number }) {
   const requested = Math.floor(Number(params.amount) || 0)
   if (requested <= 0) return 0
-  return withLoyaltyClientLock(params.clientId, async () => {
+  return withLoyaltyClientLock(params.clientId, undefined, async () => {
     const key = `reservation:${params.orderId}`
     const existing = await payload.find({ collection: "loyalty-operations", where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
     const existingEntry = existing.docs[0] as unknown as Operation | undefined
-    if (existingEntry?.status === "pending" && Math.abs(Number(existingEntry.amount) || 0) === requested) return requested
+    if (existingEntry?.status === "pending" && asId(existingEntry.client) === asId(params.clientId)
+      && Number(existingEntry.amount) === -requested) return requested
     if (existingEntry) throw new Error("Резерв баллов для этого заказа уже завершён")
     const snapshot = await getLoyaltySnapshot(payload, params.clientId)
     if (!snapshot.enabled) throw new Error("Программа лояльности пока не подключена")
@@ -320,49 +333,62 @@ export async function reserveLoyaltyPoints(payload: Payload, params: { clientId:
   })
 }
 
-export async function finalizeLoyaltyForPaidOrder(payload: Payload, order: Record<string, unknown>) {
+export async function finalizeLoyaltyForPaidOrder(
+  payload: Payload,
+  order: Record<string, unknown>,
+  req?: PayloadRequest,
+  reopened = false,
+) {
   const clientId = asId(order.client)
   const orderId = asId(order.id)
   if (!clientId || !orderId || order.salesChannel !== "retail" || order.customerType !== "individual") return
-  await withLoyaltyClientLock(clientId, async () => {
-    const settings = await getLoyaltySettings(payload)
-    if (!settings.enabled) return
-    const redeemed = Math.floor(Number(order.loyaltyPointsRedeemed) || 0)
-    if (redeemed <= 0) return
+  if (order.paymentStatus !== "paid" || order.status === "cancelled" || order.status === "returned") return
+  const redeemed = Math.floor(Number(order.loyaltyPointsRedeemed) || 0)
+  if (redeemed <= 0) return
+  await withLoyaltyClientLock(clientId, req, async () => {
     const key = `redemption:${orderId}`
-    const reservation = await payload.find({ collection: "loyalty-operations", where: { idempotencyKey: { equals: `reservation:${orderId}` } }, limit: 1, depth: 0, overrideAccess: true })
+    const reservation = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: `reservation:${orderId}` } }, limit: 1, depth: 0, overrideAccess: true })
     const entry = reservation.docs[0] as unknown as Operation | undefined
-    const redemption = await payload.find({ collection: "loyalty-operations", where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
+    const redemption = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
     if (redemption.totalDocs) {
       // Recover from a process interruption between creation of the immutable
       // redemption entry and release of its temporary reservation.
       if (entry?.id && entry.status === "pending") {
-        await payload.update({ collection: "loyalty-operations", id: entry.id, data: { status: "released" }, overrideAccess: true })
+        await payload.update({ collection: "loyalty-operations", req, id: entry.id, data: { status: "released" }, overrideAccess: true })
       }
       return
     }
-    if (!entry?.id || entry.status !== "pending" || Math.abs(Number(entry.amount) || 0) !== redeemed) {
+    if (!entry?.id || asId(entry.client) !== clientId || entry.type !== "reservation" || Number(entry.amount) !== -redeemed) {
+      throw new Error(`Не найден резерв ${redeemed} Б клиента для оплаченного заказа ${orderId}`)
+    }
+    // A late successful payment can reopen a locally abandoned checkout.
+    // Only reuse its original reservation if the points are still available.
+    const latePayment = reopened && entry.status === "released"
+      && (await getLoyaltySnapshot(payload, clientId, req)).available >= redeemed
+    if (entry.status !== "pending" && !latePayment) {
       throw new Error(`Не найден действующий резерв ${redeemed} Б для оплаченного заказа ${orderId}`)
     }
-    await payload.create({ collection: "loyalty-operations", data: { client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "redemption", amount: -redeemed, status: "active", idempotencyKey: key, note: "Списание баллов за заказ" }, overrideAccess: true })
-    await payload.update({ collection: "loyalty-operations", id: entry.id, data: { status: "released" }, overrideAccess: true })
+    await payload.create({ collection: "loyalty-operations", req, data: { client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "redemption", amount: -redeemed, status: "active", idempotencyKey: key, note: "Списание баллов за заказ" }, overrideAccess: true })
+    if (entry.status === "pending") {
+      await payload.update({ collection: "loyalty-operations", req, id: entry.id, data: { status: "released" }, overrideAccess: true })
+    }
   })
 }
 
-export async function releaseLoyaltyReservation(payload: Payload, orderId: Id) {
-  const reservation = await payload.find({ collection: "loyalty-operations", where: { idempotencyKey: { equals: `reservation:${orderId}` } }, limit: 1, depth: 0, overrideAccess: true })
+export async function releaseLoyaltyReservation(payload: Payload, orderId: Id, req?: PayloadRequest) {
+  const reservation = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: `reservation:${orderId}` } }, limit: 1, depth: 0, overrideAccess: true })
   const entry = reservation.docs[0] as unknown as Operation | undefined
   const clientId = asId(entry?.client)
   if (!entry?.id || !clientId) return
-  await withLoyaltyClientLock(clientId, async () => {
-    const current = await payload.findByID({ collection: "loyalty-operations", id: entry.id, depth: 0, overrideAccess: true }) as unknown as Operation
+  await withLoyaltyClientLock(clientId, req, async () => {
+    const current = await payload.findByID({ collection: "loyalty-operations", req, id: entry.id, depth: 0, overrideAccess: true }) as unknown as Operation
     if (current.status === "pending") {
-      await payload.update({ collection: "loyalty-operations", id: current.id, data: { status: "released" }, overrideAccess: true })
+      await payload.update({ collection: "loyalty-operations", req, id: current.id, data: { status: "released" }, overrideAccess: true })
     }
   })
 }
 
-export async function accrueLoyaltyForDeliveredOrder(payload: Payload, order: Record<string, unknown>) {
+export async function accrueLoyaltyForDeliveredOrder(payload: Payload, order: Record<string, unknown>, req?: PayloadRequest) {
   const clientId = asId(order.client); const orderId = asId(order.id)
   const orderNumber = String(order.orderId || orderId)
   if (
@@ -373,35 +399,47 @@ export async function accrueLoyaltyForDeliveredOrder(payload: Payload, order: Re
     || order.status !== "delivered"
     || order.paymentStatus !== "paid"
   ) return
-  const settings = await getLoyaltySettings(payload); if (!settings.enabled) return
+  const settings = await getLoyaltySettings(payload, req)
+  if (!settings.enabled) return
   const moneyPaidForGoods = Math.max(0, Number(order.subtotal || 0) - Number(order.discountAmount || 0))
   const tier = settings.tiers.filter((item) => moneyPaidForGoods >= item.minSubtotal).at(-1)
-  const raw = Math.floor(moneyPaidForGoods * (tier?.percent || 0) / 100); if (!raw) return
+  if (!moneyPaidForGoods) return
+  const raw = Math.floor(moneyPaidForGoods * (tier?.percent || 0) / 100)
   const key = `accrual:${orderId}`
   let notificationAmount = 0
-  await withLoyaltyClientLock(clientId, async () => {
-    const previous = await payload.find({ collection: "loyalty-operations", where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
+  await withLoyaltyClientLock(clientId, req, async () => {
+    const previous = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
     const previousEntry = previous.docs[0] as unknown as Operation | undefined
     if (previousEntry) {
       notificationAmount = Math.max(0, Number(previousEntry.amount) || 0)
       return
     }
 
-    const snapshot = await getLoyaltySnapshot(payload, clientId)
+    const snapshot = await getLoyaltySnapshot(payload, clientId, req)
     const amount = Math.min(raw, Math.max(0, settings.balanceCap - snapshot.balance))
-    if (!amount) return
+    // At the cap a purchase still extends existing points. Record its zero
+    // award once so that a later reconciliation cannot credit it after spending.
+    if (!amount && !snapshot.balance) return
     const expiresAt = new Date(Date.now() + settings.expiryDays * 86400000).toISOString()
     // A new completed purchase restarts the expiry period for every positive,
     // still-active source of points, including points returned for an order.
     const existing = await findAllLoyaltyOperations(payload, {
       and: [{ client: { equals: clientId } }, { status: { equals: "active" } }],
-    })
+    }, req)
     for (const entry of existing) {
       if ((entry.type === "accrual" || entry.type === "refund") && Number(entry.amount || 0) > 0) {
-        await payload.update({ collection: "loyalty-operations", id: entry.id, data: { expiresAt }, overrideAccess: true })
+        await payload.update({ collection: "loyalty-operations", req, id: entry.id, data: { expiresAt }, overrideAccess: true })
       }
     }
-    await payload.create({ collection: "loyalty-operations", data: { client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "accrual", amount, status: "active", expiresAt, idempotencyKey: key, note: `Начисление ${tier?.percent || 0}% после доставки заказа` }, overrideAccess: true })
+    await payload.create({
+      collection: "loyalty-operations", req, overrideAccess: true,
+      data: {
+        client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "accrual",
+        amount, status: "active", expiresAt: amount ? expiresAt : null, idempotencyKey: key,
+        note: amount ? `Начисление ${tier?.percent || 0}% после доставки заказа`
+          : raw ? "Срок баллов продлён. Достигнут лимит баланса" : "Срок баллов продлён",
+      },
+    })
     notificationAmount = amount
   })
 
@@ -460,7 +498,7 @@ export async function reconcileDeliveredLoyaltyOrders(payload: Payload): Promise
   let checked = 0
   let page = 1
   while (true) {
-    const orders = await payload.find({ collection: "orders", where, limit: 200, page, depth: 0, overrideAccess: true })
+    const orders = await payload.find({ collection: "orders", where, sort: "id", limit: 200, page, depth: 0, overrideAccess: true })
     for (const order of orders.docs as unknown as Record<string, unknown>[]) {
       await accrueLoyaltyForDeliveredOrder(payload, order)
       checked += 1
@@ -471,17 +509,20 @@ export async function reconcileDeliveredLoyaltyOrders(payload: Payload): Promise
   return { checked }
 }
 
-export async function reverseLoyaltyForReturnedOrder(payload: Payload, order: Record<string, unknown>) {
+export async function reverseLoyaltyForReturnedOrder(payload: Payload, order: Record<string, unknown>, req?: PayloadRequest) {
   const clientId = asId(order.client); const orderId = asId(order.id)
   if (!clientId || !orderId) return
-  const settings = await getLoyaltySettings(payload); if (!settings.enabled) return
-  await withLoyaltyClientLock(clientId, async () => {
-    const source = await findAllLoyaltyOperations(payload, { order: { equals: orderId } })
+  const settings = await getLoyaltySettings(payload, req)
+  await withLoyaltyClientLock(clientId, req, async () => {
+    const source = await findAllLoyaltyOperations(payload, { order: { equals: orderId } }, req)
+    if (source.some((entry) => asId(entry.client) !== clientId)) {
+      throw new Error(`Клиент заказа ${orderId} не совпадает с владельцем баллов`)
+    }
     for (const entry of source) {
-      if (entry.type === "accrual" && entry.status === "active") {
+      if (entry.type === "accrual" && entry.status === "active" && Number(entry.amount) > 0) {
         const key = `reversal:${entry.id}`
-        const prior = await payload.find({ collection: "loyalty-operations", where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
-        if (!prior.totalDocs) await payload.create({ collection: "loyalty-operations", data: { client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "reversal", amount: -Math.abs(Number(entry.amount) || 0), status: "active", idempotencyKey: key, note: "Аннулирование начисления после отмены или возврата" }, overrideAccess: true })
+        const prior = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
+        if (!prior.totalDocs) await payload.create({ collection: "loyalty-operations", req, data: { client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "reversal", amount: -Math.abs(Number(entry.amount) || 0), status: "active", idempotencyKey: key, note: "Аннулирование начисления после отмены или возврата" }, overrideAccess: true })
       }
     }
     const redeemed = Math.floor(source
@@ -489,8 +530,8 @@ export async function reverseLoyaltyForReturnedOrder(payload: Payload, order: Re
       .reduce((sum, entry) => sum + Math.abs(Number(entry.amount) || 0), 0))
     if (redeemed > 0) {
       const key = `refund:${orderId}`
-      const prior = await payload.find({ collection: "loyalty-operations", where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
-      if (!prior.totalDocs) await payload.create({ collection: "loyalty-operations", data: { client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "refund", amount: redeemed, status: "active", expiresAt: new Date(Date.now() + settings.expiryDays * 86400000).toISOString(), idempotencyKey: key, note: "Возврат списанных баллов после отмены или возврата заказа" }, overrideAccess: true })
+      const prior = await payload.find({ collection: "loyalty-operations", req, where: { idempotencyKey: { equals: key } }, limit: 1, depth: 0, overrideAccess: true })
+      if (!prior.totalDocs) await payload.create({ collection: "loyalty-operations", req, data: { client: asRelationshipId(clientId), order: asRelationshipId(orderId), type: "refund", amount: redeemed, status: "active", expiresAt: new Date(Date.now() + settings.expiryDays * 86400000).toISOString(), idempotencyKey: key, note: "Возврат списанных баллов после отмены или возврата заказа" }, overrideAccess: true })
     }
   })
 }

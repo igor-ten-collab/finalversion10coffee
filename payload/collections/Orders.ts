@@ -6,7 +6,7 @@ import { getCoffeeskladConfig, isCoffeeskladReady } from "@/lib/coffeesklad/conf
 import { retryCoffeeskladOrders } from "@/lib/coffeesklad/order-retry"
 import { canReadOperations, canRunIntegrations, getAllowedSalesChannels, operationsCreateAccess, operationsDeleteAccess, operationsUpdateAccess } from "../access/adminRoles"
 import { orderWorkspaceBaseFilter } from "../admin/workspace"
-import { accrueLoyaltyForDeliveredOrder, releaseLoyaltyReservation, reverseLoyaltyForReturnedOrder } from "@/lib/loyalty"
+import { accrueLoyaltyForDeliveredOrder, finalizeLoyaltyForPaidOrder, releaseLoyaltyReservation, reverseLoyaltyForReturnedOrder } from "@/lib/loyalty"
 import { sendCdekTrackingEmail } from "@/lib/cdek-tracking-email"
 import { cancelOrderInCoffeesklad } from "@/lib/coffeesklad/cancel"
 import { syncOrderToCoffeeskladById } from "@/lib/coffeesklad/sync"
@@ -222,6 +222,9 @@ export const Orders: CollectionConfig = {
     ],
     afterChange: [
       async ({ doc, previousDoc, req, operation }) => {
+        // A nested write of the integration error is part of the same order
+        // transaction and must not run the loyalty or export hooks again.
+        if (req.context?.coffeeskladCancelSync || req.context?.coffeeskladExportSync) return
         if (previousDoc && doc.status !== previousDoc.status) {
           console.log(`[Order ${doc.orderId}] Status: ${previousDoc.status} → ${doc.status}`)
         }
@@ -242,10 +245,14 @@ export const Orders: CollectionConfig = {
           }
         }
 
-        const runLoyaltySideEffect = async (label: string, task: () => Promise<unknown>) => {
+        const runOrderSideEffect = async (label: string, task: () => Promise<unknown>) => {
+          const transactionID = await req.transactionID
           try {
             await task()
           } catch (error) {
+            // A failed nested Payload write can roll back the entire order.
+            // Never report success for a transaction that no longer exists.
+            if (transactionID && !req.payload.db.sessions?.[transactionID]) throw error
             // Saving an order is the primary operation. Loyalty reconciliation
             // is retryable and must not turn a successfully persisted status
             // change into a generic 500 response in Payload admin or checkout.
@@ -254,6 +261,7 @@ export const Orders: CollectionConfig = {
               error instanceof Error ? error.message : error,
             )
           }
+          if (transactionID && !req.payload.db.sessions?.[transactionID]) throw new Error("Сохранение заказа отменено")
         }
 
         // Admin/API creation has no server action around it, so export here.
@@ -264,64 +272,56 @@ export const Orders: CollectionConfig = {
           && !req.context?.coffeeskladCreateSync
           && (doc.salesChannel === "wholesale" || doc.paymentStatus === "paid")
         ) {
-          await runLoyaltySideEffect(
+          await runOrderSideEffect(
             "Не удалось выгрузить созданный заказ в КофеСклад",
             async () => {
-              const sync = await syncOrderToCoffeeskladById(req.payload, doc.id)
+              const sync = await syncOrderToCoffeeskladById(req.payload, doc.id, req)
               if (sync.error) throw new Error(sync.error)
             },
           )
         }
 
-        if (doc.status === "delivered") {
-          await runLoyaltySideEffect(
+        const closed = ["cancelled", "returned"].includes(doc.status)
+        if (!closed && doc.paymentStatus === "paid" && Number(doc.loyaltyPointsRedeemed) > 0) {
+          const reopened = previousDoc?.status === "cancelled" && previousDoc?.paymentStatus !== "paid"
+          await runOrderSideEffect(
+            "Не удалось списать баллы",
+            () => finalizeLoyaltyForPaidOrder(req.payload, doc, req, reopened),
+          )
+        }
+        if (doc.status === "delivered" && doc.paymentStatus === "paid") {
+          await runOrderSideEffect(
             "Не удалось начислить баллы",
-            () => accrueLoyaltyForDeliveredOrder(req.payload, doc as Record<string, unknown>),
+            () => accrueLoyaltyForDeliveredOrder(req.payload, doc, req),
           )
         }
-        if (["cancelled", "returned"].includes(doc.status) || ["cancelled", "failed", "refunded"].includes(doc.paymentStatus)) {
-          await runLoyaltySideEffect(
+        if (closed || ["cancelled", "failed", "refunded"].includes(doc.paymentStatus)) {
+          await runOrderSideEffect(
             "Не удалось освободить резерв баллов",
-            () => releaseLoyaltyReservation(req.payload, doc.id),
+            () => releaseLoyaltyReservation(req.payload, doc.id, req),
           )
         }
-        if (["cancelled", "returned"].includes(doc.status) || doc.paymentStatus === "refunded") {
-          await runLoyaltySideEffect(
+        if (closed || doc.paymentStatus === "refunded") {
+          await runOrderSideEffect(
             "Не удалось выполнить возврат баллов",
-            () => reverseLoyaltyForReturnedOrder(req.payload, doc as Record<string, unknown>),
+            () => reverseLoyaltyForReturnedOrder(req.payload, doc, req),
           )
         }
 
-        // КофеСклад: догоняем отмену/восстановление заказа в учёте.
-        // Пропускаем, если сами инициировали это сохранение из cancel.ts
-        // (context-флаг против рекурсии, как moyskladStatusSync выше),
-        // и если заказ не выгружался в КофеСклад (pending/disabled — отменять нечего).
-        if (!req.context?.coffeeskladCancelSync) {
-          const syncedToCoffeesklad = ["synced", "error"].includes(String(doc.coffeeskladSyncStatus || ""))
-          if (
-            syncedToCoffeesklad
-            && doc.status === "cancelled"
-            && previousDoc?.status
-            && previousDoc.status !== "cancelled"
-          ) {
-            await runLoyaltySideEffect(
-              "Не удалось передать отмену заказа в КофеСклад",
-              () => cancelOrderInCoffeesklad(req.payload, doc, "cancel"),
-            )
-          }
-          // Воскрешение: beforeChange возвращает заказ в «Оплачен», когда
-          // ЮKassa подтверждает оплату отменённого заказа. Здесь ловим факт
-          // перехода cancelled → paid и возвращаем заказ в КофеСклад в «Новый».
-          if (
-            syncedToCoffeesklad
-            && previousDoc?.status === "cancelled"
-            && doc.status === "paid"
-          ) {
-            await runLoyaltySideEffect(
-              "Не удалось передать восстановление заказа в КофеСклад",
-              () => cancelOrderInCoffeesklad(req.payload, doc, "restore"),
-            )
-          }
+        const syncedToCoffeesklad = ["synced", "error"].includes(String(doc.coffeeskladSyncStatus || ""))
+        if (!syncedToCoffeesklad) return
+        if (doc.status === "cancelled" && previousDoc?.status && previousDoc.status !== "cancelled") {
+          await runOrderSideEffect(
+            "Не удалось передать отмену заказа в КофеСклад",
+            () => cancelOrderInCoffeesklad(req.payload, doc, "cancel", req),
+          )
+        }
+        // A confirmed late payment reopens a locally cancelled order.
+        if (previousDoc?.status === "cancelled" && doc.status === "paid") {
+          await runOrderSideEffect(
+            "Не удалось передать восстановление заказа в КофеСклад",
+            () => cancelOrderInCoffeesklad(req.payload, doc, "restore", req),
+          )
         }
       },
     ],

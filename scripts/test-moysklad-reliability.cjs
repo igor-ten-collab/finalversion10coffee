@@ -44,6 +44,10 @@ function fixture({ respond, config: overrides = {}, signalAPI = AbortSignal, onD
   }
   const modules = new Map()
   const mocks = {
+    'lib/coffeesklad/config': { getCoffeeskladConfig: () => ({}), isCoffeeskladReady: () => false },
+    'lib/coffeesklad/order-retry': {},
+    'lib/coffeesklad/sync': { syncOrderToCoffeeskladById: async () => ({ skipped: true }) },
+    'lib/coffeesklad/cancel': { cancelOrderInCoffeesklad: async () => ({ skipped: true }) },
     'lib/moysklad/config': { getMoyskladConfig: () => config, assertMoyskladReady() {} },
     'lib/moysklad/logs': { writeMoyskladLog: async () => {} },
     'lib/supabase/admin': { createAdminClient: () => { throw new Error('Unexpected Supabase access') } },
@@ -794,7 +798,8 @@ for (const bySlug of [false, true]) {
         const row = product.variants.find(item => item.moyskladId === original.moyskladId)
         assert.deepEqual(packageValues(row), packageValues(original))
         assert.equal(row.id, original.id)
-        assert.equal(row.isAvailable, run !== 1)
+        // Coffee is roasted to order, including when parent stock is zero.
+        assert.equal(row.isAvailable, true)
       }
       assert.equal(product.variants[0].price, 2200 + run)
       assert.equal(product.variants[1].name, `250 г, Молотый, новое имя ${run}`)
@@ -1517,7 +1522,7 @@ test('concurrent creation conflict cannot overwrite another counterparty documen
   assert.equal(documentWrites(f)[0].method, 'POST')
 })
 
-test('00543 with old 36150-ruble financial links cannot be exported or import a shipped status', async () => {
+test('00543 with old 36150-ruble financial links cannot be exported, unpaid overages block status import', async () => {
   const bad = remoteIdentity({ name: '10C-00543', sum: 100, invoicedSum: 3615000, shippedSum: 3615000, payedSum: 3615000 })
   const f = fixture({ respond: c => c.method === 'GET' && c.path === 'entity/customerorder/old-remote'
     ? Response.json(bad) : undefined })
@@ -1525,11 +1530,22 @@ test('00543 with old 36150-ruble financial links cannot be exported or import a 
   assert.match((await f.sync.syncOrderToMoysklad(f.params)).error, /сверка документов/)
   assert.equal(documentWrites(f).length, 0)
   const order = statusOrder(1, { orderId: '10C-00543' })
-  const incoming = statusFixture([order], { 'remote-1': { ...bad, state: { name: 'Отгружен' } } })
+  const incoming = statusFixture([order], { 'remote-1': { ...bad, payedSum: 0, state: { name: 'Отгружен' } } })
   assert.equal((await incoming.run()).errors.length, 1)
   assert.equal(order.status, 'paid')
   assert.equal(order.paymentStatus, 'paid')
   assert.equal(incoming.notifications.length, 0)
+})
+
+test('fully paid overage permits read-only status sync without changing the retail payment', async () => {
+  const order = statusOrder(1, { orderId: '10C-00543' })
+  const remote = remoteIdentity({ name: '10C-00543', sum: 100, invoicedSum: 3615000, shippedSum: 3615000,
+    payedSum: 3615000, state: { name: 'Отгружен' } })
+  const incoming = statusFixture([order], { 'remote-1': remote })
+  assert.equal((await incoming.run()).synced, 1)
+  assert.equal(order.status, 'shipped')
+  assert.equal(order.paymentStatus, 'paid')
+  assert.equal(documentWrites(incoming).length, 0)
 })
 
 test('status import rejects a saved UUID pointing at another order', async () => {

@@ -4,7 +4,7 @@
 // Функция никогда не бросает исключение: ошибка фиксируется в поле заказа
 // coffeeskladSyncError и возвращается в результате.
 
-import type { Payload } from "payload"
+import type { Payload, PayloadRequest } from "payload"
 import { getCoffeeskladConfig, isCoffeeskladReady } from "./config"
 
 export type CoffeeskladCancelAction = "cancel" | "restore"
@@ -30,6 +30,7 @@ export async function cancelOrderInCoffeesklad(
   payload: Payload,
   order: CancelOrderRef,
   action: CoffeeskladCancelAction = "cancel",
+  req?: PayloadRequest,
 ): Promise<CoffeeskladCancelResult> {
   const config = getCoffeeskladConfig()
   if (!isCoffeeskladReady(config)) return { skipped: true }
@@ -45,6 +46,7 @@ export async function cancelOrderInCoffeesklad(
   const writeError = async (message: string) => {
     await payload.update({
       collection: "orders",
+      req: req?.transactionID ? { transactionID: req.transactionID } : undefined,
       id: order.id,
       data: { coffeeskladSyncError: message },
       context: { coffeeskladCancelSync: true },

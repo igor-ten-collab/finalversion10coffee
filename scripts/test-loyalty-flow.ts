@@ -1,10 +1,11 @@
-import { getPayload } from "payload"
+import { getPayload, type Payload } from "payload"
 import { loadEnvConfig } from "@next/env"
 import { randomUUID } from "node:crypto"
+import { createRequire } from "node:module"
+import { mock } from "node:test"
 import { getPool } from "@/lib/db"
 import {
   expireLoyaltyPoints,
-  finalizeLoyaltyForPaidOrder,
   getLoyaltySnapshot,
   reconcileDeliveredLoyaltyOrders,
   reserveLoyaltyPoints,
@@ -39,8 +40,174 @@ function afterDays(days: number) {
   return new Date(Date.now() + days * 86400000).toISOString()
 }
 
+// Exercise the storefront actions, session, catalog, order hooks and journal
+// together. Only the request cookie jar and external services are simulated.
+async function checkShopCycle(payload: Payload, userId: string, email: string) {
+  const { createSession } = await import("@/lib/auth/local")
+  const { createShopOrder } = await import("@/lib/actions/shop-orders")
+  const { getMyLoyalty } = await import("@/lib/actions/loyalty")
+  const { NextRequest } = await import("next/server")
+  const { POST: webhook } = await import("@/app/api/shop/payments/yookassa/webhook/route")
+  const { POST: retryPayment } = await import("@/app/api/shop/payments/yookassa/retry/route")
+  const { refreshYooKassaOrderPayment, reconcilePendingYooKassaPayments } = await import("@/lib/payments/yookassa-order-status")
+  const { runCoffeeskladStatusSync } = await import("@/lib/coffeesklad/status-sync")
+  const cookieJar = new Map<string, string>()
+  const nextHeaders = createRequire(process.cwd() + "/package.json")("next/headers")
+  const cookies = mock.method(nextHeaders, "cookies", async () => ({
+    set: (name: string, value: string) => cookieJar.set(name, value),
+    get: (name: string) => ({ value: cookieJar.get(name) }),
+  }))
+  const originalFetch = globalThis.fetch
+  const savedEnv = { ...process.env }
+  const productIds: number[] = []
+  const categoryIds: number[] = []
+  const typeIds: number[] = []
+  try {
+    await createSession(userId, "individual")
+    const items: { id: string; productId: string; variantId: string; quantity: number }[] = []
+    for (const [schema, price] of [["coffee", 200], ["tea", 800]] as const) {
+      const slug = `test-${schema}-${stamp}`
+      const type = await payload.create({ collection: "product-types", data: { name: slug, slug, detailsSchema: schema } })
+      typeIds.push(type.id)
+      const category = await payload.create({ collection: "categories", data: { name: slug, slug, productTypeRef: type.id } })
+      categoryIds.push(category.id)
+      const product = await payload.create({
+        collection: "products", depth: 0,
+        data: { name: slug, slug, productTypeRef: type.id, category: category.id, isVisible: true,
+          variants: [{ name: "250 г", price, isAvailable: true, sku: slug }] },
+      })
+      productIds.push(product.id)
+      items.push({ id: slug, productId: String(product.id), variantId: String(product.variants[0].id), quantity: 1 })
+    }
+    const input = { items, fullName: testName, email, phone: "+79991234567", deliveryMethod: "self_pickup" as const, acceptTerms: true, loyaltyPoints: 40 }
+    const initial = await getMyLoyalty()
+    assert(initial.authenticated && initial.available === 50, "Баланс не отображается в розничном кабинете")
+    globalThis.fetch = async () => Response.json({ description: "Test payment rejected" }, { status: 400 })
+    assert((await createShopOrder({ ...input, loyaltyPoints: 41 })).error?.includes("40 Б"), "Лимит должен учитывать только кофе")
+    assert((await createShopOrder({ ...input, promoCode: "TEST" })).error?.includes("промокод"), "Разрешено совмещение промокода и баллов")
+    assert((await createShopOrder(input)).error?.includes("снова доступны"), "Ошибка создания платежа не показана покупателю")
+    assert((await getMyLoyalty()).available === 50, "Неудачная попытка оплаты оставила резерв")
+    const paymentId = `test-checkout-${stamp}`
+    let orderId = ""
+    let orderNumber = ""
+    let receipt: string[] = []
+    let deliveryNumber = ""
+    const exports: { external_id: string; number: string; items: { code: string; qty: number; price: number }[] }[] = []
+    const cancellations: { external_id: string; action: string }[] = []
+    process.env.COFFESKLAD_ENABLED = "true"
+    process.env.COFFESKLAD_URL = "http://coffeesklad.test"
+    process.env.COFFESKLAD_API_KEY = "test"
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      if (url.endsWith("/payments") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body))
+        orderId = body.metadata.order_id
+        orderNumber = body.metadata.order_number
+        receipt = body.receipt.items.map((row: { amount: { value: string } }) => row.amount.value)
+        return Response.json({ id: paymentId, confirmation: { confirmation_url: "https://payment.invalid/" } })
+      }
+      if (url.endsWith(`/payments/${paymentId}`)) {
+        return Response.json({ id: paymentId, status: "succeeded", amount: { value: "960.00", currency: "RUB" },
+          metadata: { order_id: orderId, order_number: orderNumber } })
+      }
+      if (url === "http://coffeesklad.test/api/public/order" && init?.method === "POST") {
+        assert(new Headers(init.headers).get("x-api-key") === "test", "Не указан ключ КофеСклада")
+        exports.push(JSON.parse(String(init.body)))
+        if (exports.length === 1) return Response.json({ error: "Test warehouse offline" }, { status: 503 })
+        return Response.json({ number: exports.at(-1)?.number })
+      }
+      if (url.endsWith("/api/public/orders-status")) {
+        return Response.json({ orders: [{ external_id: orderId, number: deliveryNumber, status: "delivered" }] })
+      }
+      if (url.endsWith("/api/public/catalog-sync")) return Response.json({ groups: [], items: [] })
+      if (url.endsWith("/api/public/order-cancel")) {
+        cancellations.push(JSON.parse(String(init?.body)))
+        return Response.json({ ok: true })
+      }
+      if (url.startsWith("https://api.telegram.org/")) return Response.json({ ok: true })
+      if (url.startsWith("https://api.vk.com/")) return Response.json({ response: 1 })
+      throw new Error("Неожиданный сетевой запрос при тесте корзины")
+    }
+    const checkout = await createShopOrder(input)
+    assert(checkout.success && checkout.orderId === orderId && orderId, checkout.error || "Заказ не создан")
+    assert(receipt.join(",") === "160.00,800.00", `Списание в чеке распределено неверно: ${receipt}`)
+    const pending = await getMyLoyalty()
+    assert(pending.balance === 50 && pending.reserved === 40 && pending.available === 10, "Неверный резерв корзины")
+    const readOrder = () => payload.findByID({ collection: "orders", id: orderId, depth: 0 })
+    assert((await readOrder()).coffeeskladSyncStatus === "pending" && !exports.length, "Выгрузка до подтверждения оплаты")
+    const post = (body: object) => new NextRequest("http://localhost/", { method: "POST", body: JSON.stringify(body) })
+    const notify = () => webhook(post({ event: "payment.succeeded", object: { id: paymentId } }))
+    const failed = await notify()
+    const saved = await readOrder()
+    assert(failed.status === 502 && saved.paymentStatus === "paid" && saved.coffeeskladSyncStatus === "error", "Потерян статус оплаты или ошибка КофеСклада")
+    const paid = await getMyLoyalty()
+    assert(paid.balance === 10 && !paid.reserved, "Оплата при недоступном складе не списала ровно 40 Б")
+    const retry = await reconcilePendingYooKassaPayments()
+    assert(retry.checked === 1 && !retry.errors.length && (await readOrder()).coffeeskladSyncStatus === "synced", `Не повторена выгрузка: ${JSON.stringify(retry)}`)
+    assert((await notify()).status === 200 && (await retryPayment(post({ token: checkout.paymentToken }))).status === 200, "Повтор подтверждения оплаты не обработан")
+    assert((await reconcilePendingYooKassaPayments()).checked === 0 && exports.length === 2, "Лишняя повторная выгрузка")
+    for (const body of exports) {
+      assert(body.external_id === orderId && body.number === orderNumber, "Не совпали идентификаторы выгрузки")
+      assert(body.items.every((line, i) => line.code === items[i].id && line.qty === 1)
+        && body.items.map((line) => line.price).join(",") === "160,800", "Суммы и артикулы в КофеСкладе не совпали с заказом")
+    }
+    assert((await getMyLoyalty()).balance === 10, "Повторная выгрузка повторила списание")
+    const mismatch = await runCoffeeskladStatusSync(payload)
+    assert(mismatch.orderStatusesUpdated === 0 && mismatch.warnings.some((warning) => warning.includes("номер")), `Не выполнена сверка номера: ${JSON.stringify(mismatch)}`)
+    deliveryNumber = orderNumber
+    const delivery = await runCoffeeskladStatusSync(payload)
+    assert(delivery.orderStatusesUpdated === 1, `Доставка не подтверждена: ${JSON.stringify(delivery)}`)
+    assert((await runCoffeeskladStatusSync(payload)).orderStatusesUpdated === 0, "Доставка проведена повторно")
+    const delivered = await getMyLoyalty()
+    assert(delivered.available === 38, "После доставки ожидается 10 + floor(960 × 3%) = 38 Б")
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await payload.update({ collection: "orders", id: orderId, data: { status: "cancelled" } })
+      const cancelled = await getMyLoyalty()
+      assert(cancelled.available === 50 && !cancelled.reserved, "Отмена должна вернуть 40 Б и убрать 28 Б")
+      const journal = cancelled.operations.filter((op) => op.orderNumber === orderNumber)
+      assert(journal.length === 5 && new Set(journal.map((op) => op.type)).size === 5, "Неверная история заказа")
+    }
+    assert(cancellations.length === 1 && cancellations[0].action === "cancel" && cancellations[0].external_id === orderId, "Неверная передача отмены")
+    assert((await retryPayment(post({ token: checkout.paymentToken }))).status === 409, "Разрешена оплата после снятия резерва")
+    await payload.update({ collection: "orders", id: orderId, data: { status: "returned", paymentStatus: "refunded" } })
+    const replay = await refreshYooKassaOrderPayment(paymentId)
+    assert(replay.ok && replay.status === "refunded" && (await getMyLoyalty()).available === 50, "Дубликат платежа отменил возврат")
+
+    // A paid retail order created directly in Payload has no checkout callback.
+    const direct = await payload.create({ collection: "orders", depth: 0, data: {
+      salesChannel: "retail", customerType: "individual", checkoutMode: "account", client: saved.client,
+      customerFullName: testName, customerEmail: email, paymentMethod: "invoice", paymentStatus: "paid",
+      status: "paid", deliveryMethod: "self_pickup", subtotal: 1000, total: 1000,
+      items: [{ productId: String(productIds[0]), productName: items[0].id, variantName: "250 г",
+        quantity: 5, unitPrice: 200, totalPrice: 1000 }],
+    } })
+    orderId = String(direct.id)
+    deliveryNumber = direct.orderId || ""
+    assert((await readOrder()).coffeeskladSyncStatus === "synced" && exports.at(-1)?.external_id === orderId, "Оплаченный заказ из админки не попал в КофеСклад")
+    assert((await runCoffeeskladStatusSync(payload)).orderStatusesUpdated === 1, "Не принята доставка заказа из админки")
+    assert((await getMyLoyalty()).available === 100, "Не начислены 50 Б за заказ из админки")
+  } finally {
+    cookies.mock.restore()
+    globalThis.fetch = originalFetch
+    for (const key of ["COFFESKLAD_ENABLED", "COFFESKLAD_URL", "COFFESKLAD_API_KEY"]) {
+      if (savedEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = savedEnv[key]
+    }
+    await getPool().query("delete from public.auth_sessions where user_id = $1", [userId])
+    for (const id of productIds) await payload.delete({ collection: "products", id })
+    for (const id of categoryIds) await payload.delete({ collection: "categories", id })
+    for (const id of typeIds) await payload.delete({ collection: "product-types", id })
+  }
+}
+
 async function main() {
   loadEnvConfig(process.cwd())
+  const database = new URL(process.env.DATABASE_URL || "")
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(database.hostname) || !/^\/loyalty_check_[a-z0-9_]+$/.test(database.pathname)) {
+    throw new Error("Для теста нужна отдельная локальная база loyalty_check_* без данных покупателей")
+  }
+  process.env.MOYSKLAD_ENABLED = "false"
+  process.env.COFFESKLAD_ENABLED = "false"
   const { refreshYooKassaOrderPayment } = await import("@/lib/payments/yookassa-order-status")
   const { default: configPromise } = await import("@payload-config")
   const payload = await getPayload({ config: configPromise })
@@ -153,7 +320,20 @@ async function main() {
     })
 
     await reserveLoyaltyPoints(payload, { clientId, orderId: redemptionOrder.id, amount: 20, coffeeSubtotal: 100 })
-    await finalizeLoyaltyForPaidOrder(payload, { ...redemptionOrder, paymentStatus: "paid" })
+    const reserved = await getLoyaltySnapshot(payload, clientId)
+    assert(reserved.balance === 50 && reserved.reserved === 20 && reserved.available === 30, "Неверный баланс во время оплаты")
+    const transactionID = await payload.db.beginTransaction()
+    assert(transactionID, "Не удалось открыть тестовую транзакцию")
+    try {
+      await api.update({ collection: "orders", id: redemptionOrder.id, data: { paymentStatus: "paid" }, req: { transactionID }, overrideAccess: true })
+      const outside = await getLoyaltySnapshot(payload, clientId)
+      assert(outside.balance === 50 && outside.reserved === 20, "Списание стало видно до фиксации оплаты")
+    } finally {
+      await payload.db.rollbackTransaction(transactionID)
+    }
+    const rolledBack = await getLoyaltySnapshot(payload, clientId)
+    assert(rolledBack.balance === 50 && rolledBack.reserved === 20, "Откат оплаты не сохранил резерв")
+    await api.update({ collection: "orders", id: redemptionOrder.id, data: { paymentStatus: "paid" }, overrideAccess: true })
     snapshot = await getLoyaltySnapshot(payload, clientId)
     assert(snapshot.balance === 30 && snapshot.reserved === 0, `После списания 20 Б ожидалось 30 Б без резерва, получено ${snapshot.balance} Б и резерв ${snapshot.reserved} Б`)
 
@@ -213,7 +393,7 @@ async function main() {
       overrideAccess: true,
     })
     await reserveLoyaltyPoints(payload, { clientId, orderId: cancelRedemptionOrder.id, amount: 20, coffeeSubtotal: 100 })
-    await finalizeLoyaltyForPaidOrder(payload, { ...cancelRedemptionOrder, paymentStatus: "paid" })
+    await api.update({ collection: "orders", id: cancelRedemptionOrder.id, data: { paymentStatus: "paid" }, overrideAccess: true })
     const beforePaidCancellation = (await getLoyaltySnapshot(payload, clientId)).balance
     await api.update({ collection: "orders", id: cancelRedemptionOrder.id, data: { status: "cancelled", paymentStatus: "paid" }, overrideAccess: true })
     snapshot = await getLoyaltySnapshot(payload, clientId)
@@ -323,6 +503,30 @@ async function main() {
       overrideAccess: true,
     })
     assert((await getLoyaltySnapshot(payload, thresholdClientId)).balance === 5000, "Ограничение баланса 5 000 Б не сработало")
+    const sources = await api.find({ collection: "loyalty-operations", where: { client: { equals: thresholdClientId } }, limit: 20, overrideAccess: true })
+    for (const entry of sources.docs) {
+      await api.update({ collection: "loyalty-operations", id: entry.id, data: { expiresAt: afterDays(1) }, overrideAccess: true })
+    }
+    const atCap = await api.create({
+      collection: "orders",
+      data: { salesChannel: "retail", customerType: "individual", checkoutMode: "account", paymentMethod: "invoice",
+        paymentStatus: "paid", status: "delivered", subtotal: 1000, total: 1000, deliveryMethod: "self_pickup",
+        client: thresholdClientId, customerFullName: testName, customerEmail: `threshold-${testEmail}` },
+      overrideAccess: true,
+    })
+    const renewed = await getLoyaltySnapshot(payload, thresholdClientId)
+    assert(renewed.balance === 5000 && renewed.expiresAt && renewed.expiresAt > afterDays(59), "Не продлён срок баллов при достижении лимита")
+    const spendAfterCap = await api.create({
+      collection: "orders",
+      data: { salesChannel: "retail", customerType: "individual", checkoutMode: "account", paymentMethod: "invoice",
+        paymentStatus: "pending", status: "new", subtotal: 500, discountAmount: 100, loyaltyPointsRedeemed: 100, total: 400,
+        deliveryMethod: "self_pickup", client: thresholdClientId, customerFullName: testName, customerEmail: `threshold-${testEmail}` },
+      overrideAccess: true,
+    })
+    await reserveLoyaltyPoints(payload, { clientId: thresholdClientId, orderId: spendAfterCap.id, amount: 100, coffeeSubtotal: 500 })
+    await api.update({ collection: "orders", id: spendAfterCap.id, data: { paymentStatus: "paid" }, overrideAccess: true })
+    await api.update({ collection: "orders", id: atCap.id, data: { status: "delivered" }, overrideAccess: true })
+    assert((await getLoyaltySnapshot(payload, thresholdClientId)).balance === 4900, "Повтор доставки после списания доначислил баллы сверх прежнего лимита")
 
     const retryEmail = `retry-${testEmail}`
     failEmailOnceFor = retryEmail
@@ -343,7 +547,7 @@ async function main() {
     const socialCalls: string[] = []
     process.env.TELEGRAM_BOT_TOKEN = "loyalty-e2e-telegram-token"
     process.env.VK_COMMUNITY_ACCESS_TOKEN = "loyalty-e2e-vk-token"
-    globalThis.fetch = async (input, init) => {
+    globalThis.fetch = async (input) => {
       const url = String(input)
       if (url.startsWith("https://api.telegram.org/")) {
         socialCalls.push("telegram")
@@ -353,7 +557,7 @@ async function main() {
         socialCalls.push("vk")
         return new Response(JSON.stringify({ response: 1 }), { status: 200, headers: { "Content-Type": "application/json" } })
       }
-      return originalFetch(input, init)
+      throw new Error("Неожиданный внешний запрос при проверке лояльности")
     }
     socialAuthUserId = randomUUID()
     const socialEmail = `social-${testEmail}`
@@ -401,15 +605,16 @@ async function main() {
       overrideAccess: true,
     })
     await reserveLoyaltyPoints(payload, { clientId: paymentClientId, orderId: paidPaymentOrder.id, amount: 20, coffeeSubtotal: 100 })
-    globalThis.fetch = async (input, init) => {
+    globalThis.fetch = async (input) => {
       const url = String(input)
       if (url.endsWith(`/payments/${paidPaymentId}`)) {
         return new Response(JSON.stringify({ id: paidPaymentId, status: "succeeded", amount: { value: "80.00", currency: "RUB" }, metadata: { order_id: String(paidPaymentOrder.id), order_number: paidPaymentOrder.orderId } }), { status: 200, headers: { "Content-Type": "application/json" } })
       }
-      return originalFetch(input, init)
+      throw new Error("Неожиданный внешний запрос при проверке лояльности")
     }
     const paidRefresh = await refreshYooKassaOrderPayment(paidPaymentId, "payment")
     assert(paidRefresh.ok && paidRefresh.status === "paid", "Успешный платёж YooKassa не подтверждён")
+    assert(paidRefresh.moyskladSynced === null && paidRefresh.coffeeskladSynced === null, "Отключённые интеграции не должны вызываться")
     assert((await getLoyaltySnapshot(payload, paymentClientId)).balance === 30, "После успешной оплаты не финализировано списание 20 Б")
 
     const cancelledPaymentId = `loyalty-e2e-cancelled-${stamp}`
@@ -419,12 +624,12 @@ async function main() {
       overrideAccess: true,
     })
     await reserveLoyaltyPoints(payload, { clientId: paymentClientId, orderId: cancelledPaymentOrder.id, amount: 20, coffeeSubtotal: 100 })
-    globalThis.fetch = async (input, init) => {
+    globalThis.fetch = async (input) => {
       const url = String(input)
       if (url.endsWith(`/payments/${cancelledPaymentId}`)) {
         return new Response(JSON.stringify({ id: cancelledPaymentId, status: "canceled", amount: { value: "80.00", currency: "RUB" }, metadata: { order_id: String(cancelledPaymentOrder.id), order_number: cancelledPaymentOrder.orderId } }), { status: 200, headers: { "Content-Type": "application/json" } })
       }
-      return originalFetch(input, init)
+      throw new Error("Неожиданный внешний запрос при проверке лояльности")
     }
     const cancelledRefresh = await refreshYooKassaOrderPayment(cancelledPaymentId, "payment")
     assert(cancelledRefresh.ok && cancelledRefresh.status === "cancelled", "Отмена платежа YooKassa не синхронизирована")
@@ -449,6 +654,11 @@ async function main() {
     assert(duplicateReservations.every((result) => result.status === "fulfilled"), "Повтор одного и того же резерва не является идемпотентным")
     assert((await getLoyaltySnapshot(payload, concurrencyClientId)).reserved === 40, "Повтор одного резерва создал двойное удержание")
     await api.update({ collection: "orders", id: idempotentOrder.id, data: { status: "cancelled", paymentStatus: "cancelled" }, overrideAccess: true })
+    await api.update({ collection: "orders", id: idempotentOrder.id, data: { paymentStatus: "paid" }, overrideAccess: true })
+    const latePaid = await getLoyaltySnapshot(payload, concurrencyClientId)
+    assert(latePaid.balance === 10 && latePaid.reserved === 0, "Поздняя оплата не списала освобождённый резерв")
+    await api.update({ collection: "orders", id: idempotentOrder.id, data: { status: "returned", paymentStatus: "refunded" }, overrideAccess: true })
+    assert((await getLoyaltySnapshot(payload, concurrencyClientId)).balance === 50, "Возврат поздней оплаты не восстановил баланс")
     const concurrentOrders = await Promise.all([1, 2].map(() => api.create({
       collection: "orders",
       data: { salesChannel: "retail", customerType: "individual", checkoutMode: "account", paymentMethod: "yookassa", paymentStatus: "pending", subtotal: 200, discountAmount: 40, loyaltyPointsRedeemed: 40, deliveryCost: 0, total: 160, status: "new", client: concurrencyClientId, customerFullName: testName, customerEmail: `concurrency-${testEmail}`, deliveryMethod: "self_pickup" },
@@ -458,7 +668,7 @@ async function main() {
     assert(concurrentReservations.filter((result) => result.status === "fulfilled").length === 1, "Параллельные резервы позволили списать больше доступного баланса")
     const concurrentSnapshot = await getLoyaltySnapshot(payload, concurrencyClientId)
     assert(concurrentSnapshot.balance === 50 && concurrentSnapshot.reserved === 40 && concurrentSnapshot.available === 10, "Баланс после параллельного резерва некорректен")
-    const concurrentPositive = await api.find({ collection: "loyalty-operations", where: { and: [{ client: { equals: concurrencyClientId } }, { type: { equals: "accrual" } }] }, limit: 10, depth: 0, overrideAccess: true })
+    const concurrentPositive = await api.find({ collection: "loyalty-operations", where: { and: [{ client: { equals: concurrencyClientId } }, { type: { in: ["accrual", "refund"] } }] }, limit: 10, depth: 0, overrideAccess: true })
     for (const operation of concurrentPositive.docs) {
       await api.update({ collection: "loyalty-operations", id: operation.id, data: { expiresAt: afterDays(-1) }, overrideAccess: true })
     }
@@ -470,9 +680,11 @@ async function main() {
     await expireLoyaltyPoints(payload)
     assert((await getLoyaltySnapshot(payload, concurrencyClientId)).balance === 0, "После снятия резерва просроченные баллы не сгорели")
 
+    await checkShopCycle(payload, socialAuthUserId, socialEmail)
     console.log(JSON.stringify({
       ok: true,
-      checked: ["paid-delivered-accrual", "unpaid-delivered-rejection", "redemption", "refund", "paid-cancellation-refund", "pending-cancellation-release", "refund-expiry-extension", "expiry-reminder-7-days", "expiry-reminder-3-days", "partial-expiry", "expiry", "tier-boundaries", "balance-cap", "notification-retry", "telegram-notification", "vk-notification", "yookassa-paid-finalization", "yookassa-cancel-release", "idempotent-reservation", "concurrent-reservation", "reservation-expiry-protection"],
+      checked: ["paid-delivered-accrual", "unpaid-delivered-rejection", "redemption", "refund", "paid-cancellation-refund", "pending-cancellation-release", "refund-expiry-extension", "expiry-reminder-7-days", "expiry-reminder-3-days", "partial-expiry", "expiry", "tier-boundaries", "balance-cap", "cap-expiry-extension", "cap-redelivery-after-spending", "notification-retry", "telegram-notification", "vk-notification", "yookassa-paid-finalization", "yookassa-cancel-release", "idempotent-reservation", "concurrent-reservation", "reservation-expiry-protection"],
+      shopCycle: ["retail-session", "mixed-cart", "coffee-limit", "promo-exclusion", "payment-creation-failure", "receipt", "warehouse-export", "warehouse-outage", "automatic-retry", "warehouse-cancel", "disabled-integrations", "repeat-payment", "delivery-number", "repeat-delivery", "repeat-cancellation", "account-history", "refund-replay", "transaction-rollback", "late-payment", "cancelled-payment-retry", "admin-paid-export-and-delivery"],
       sentEmailCount: sentEmails.length,
     }))
   } finally {

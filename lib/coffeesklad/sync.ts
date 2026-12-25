@@ -6,7 +6,7 @@
 // Сопоставление позиций: артикул варианта (sku / skuGround) — это штрихкод
 // EAN-13 фасовки в КофеСклад. Молотый кофе выгружается артикулом skuGround.
 
-import type { Payload } from "payload"
+import type { Payload, PayloadRequest } from "payload"
 import { getCoffeeskladConfig, isCoffeeskladReady } from "./config"
 import { cancelOrderInCoffeesklad } from "./cancel"
 import { DELIVERY_METHOD_LABELS } from "@/lib/utils/constants"
@@ -155,14 +155,18 @@ async function resolveVatRate(payload: Payload) {
 export async function syncOrderToCoffeeskladById(
   payload: Payload,
   orderId: string | number,
+  req?: PayloadRequest,
 ): Promise<CoffeeskladSyncResult> {
   const config = getCoffeeskladConfig()
   if (!isCoffeeskladReady(config)) return { skipped: true }
 
+  // During Orders.afterChange the new order is visible only in its transaction.
+  const transaction = req?.transactionID ? { transactionID: req.transactionID } : undefined
   let order: StoredOrder
   try {
     order = await payload.findByID({
       collection: "orders",
+      req: transaction,
       id: orderId,
       depth: 0,
       overrideAccess: true,
@@ -171,13 +175,15 @@ export async function syncOrderToCoffeeskladById(
     return { error: "Заказ не найден" }
   }
 
-  if (order.status === "cancelled") return { skipped: true }
+  if (order.status === "cancelled" || order.status === "returned" || order.paymentStatus === "refunded") return { skipped: true }
   const items = order.items || []
   if (items.length === 0) return { error: "В заказе нет позиций" }
 
   const updateOrder = async (data: Record<string, unknown>) => {
     await payload.update({
       collection: "orders",
+      req: transaction,
+      context: { coffeeskladExportSync: true },
       id: orderId,
       data,
       overrideAccess: true,
@@ -332,12 +338,13 @@ export async function syncOrderToCoffeeskladById(
     try {
       const fresh = await payload.findByID({
         collection: "orders",
+        req: transaction,
         id: orderId,
         depth: 0,
         overrideAccess: true,
       }) as StoredOrder
       if (fresh.status === "cancelled") {
-        await cancelOrderInCoffeesklad(payload, fresh, "cancel")
+        await cancelOrderInCoffeesklad(payload, fresh, "cancel", req)
       }
     } catch (raceError) {
       console.error(

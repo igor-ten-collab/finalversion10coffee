@@ -16,6 +16,9 @@ export async function POST(request: NextRequest) {
   } else {
     console.log(`[Order ${result.orderNumber || result.orderId}] Статус оплаты подтверждён: ${result.status}`)
   }
+  if (result.ok && result.status === "paid" && result.coffeeskladSynced === false) {
+    return NextResponse.json({ ok: false, error: "Не завершена выгрузка заказа в КофеСклад" }, { status: 502 })
+  }
   if (result.ok && result.status === "paid" && result.moyskladSynced === false) {
     // Payment is already persisted. A non-200 response asks YooKassa to deliver
     // the notification again, letting the idempotent export recover after an outage.

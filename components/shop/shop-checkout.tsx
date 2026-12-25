@@ -49,18 +49,16 @@ export function ShopCheckout({
   const [redirectingToPayment, setRedirectingToPayment] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<{ orderNumber: string; warning?: string; paymentPendingSetup?: boolean } | null>(null)
-  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>(
-    (user?.user_metadata?.delivery_method as DeliveryMethod) || "cdek"
-  )
+  const [selectedDelivery, setDeliveryMethod] = useState<DeliveryMethod>()
+  const deliveryMethod = selectedDelivery ?? ((user?.user_metadata?.delivery_method as DeliveryMethod) || "cdek")
   const [cdekSelection, setCdekSelection] = useState<ShopCdekSelection | null>(null)
   const [yandexSelection, setYandexSelection] = useState<ShopYandexDeliverySelection | null>(null)
-  const [fullName, setFullName] = useState("")
-  const [phone, setPhone] = useState("")
-  const [email, setEmail] = useState("")
-  const [deliveryAddress, setDeliveryAddress] = useState("")
+  const [enteredName, setFullName] = useState<string>()
+  const [enteredPhone, setPhone] = useState<string>()
+  const [enteredEmail, setEmail] = useState<string>()
+  const [enteredAddress, setDeliveryAddress] = useState<string>()
   const [sochiAddressComplete, setSochiAddressComplete] = useState(false)
-  const [sochiDeliveryQuote, setSochiDeliveryQuote] = useState<SochiDeliveryQuote | null>(null)
-  const [sochiDeliveryQuoteLoading, setSochiDeliveryQuoteLoading] = useState(false)
+  const [quoteResult, setQuoteResult] = useState<{ address: string; goodsTotal: number; quote: SochiDeliveryQuote }>()
   const [promoCode, setPromoCode] = useState("")
   const [promoLoading, setPromoLoading] = useState(false)
   const [promoError, setPromoError] = useState<string | null>(null)
@@ -70,7 +68,7 @@ export function ShopCheckout({
     discountLabel: string
     eligibleSubtotal: number
   } | null>(null)
-  const [personalDiscount, setPersonalDiscount] = useState<{
+  const [loadedDiscount, setPersonalDiscount] = useState<{
     discountAmount: number
     discountLabel: string
     lines: {
@@ -81,49 +79,41 @@ export function ShopCheckout({
       source: "product" | "category" | "base"
     }[]
   } | null>(null)
-  const [hasExclusivePersonalRules, setHasExclusivePersonalRules] = useState(false)
+  const [exclusiveRules, setHasExclusivePersonalRules] = useState(false)
   const [discountRulesResolvedForUserId, setDiscountRulesResolvedForUserId] = useState<string | null>(null)
-  const [loyalty, setLoyalty] = useState<MyLoyaltyData | null>(null)
-  const [useLoyaltyPoints, setUseLoyaltyPoints] = useState(false)
-  const [loyaltyPoints, setLoyaltyPoints] = useState(0)
+  const [loyaltyResult, setLoyaltyResult] = useState<{ userId: string; data: MyLoyaltyData | null }>()
+  const [loyaltyReload, setLoyaltyReload] = useState(0)
+  const [pointsSelectedBy, setPointsSelectedBy] = useState<string>()
+  const [requestedPoints, setLoyaltyPoints] = useState(0)
   const [showDeliveryTimeNotice, setShowDeliveryTimeNotice] = useState(false)
 
   const defaultAddress = (user?.user_metadata?.address as string) || ""
   const isRetailAccountCheckout = user?.user_metadata?.customer_type === "individual"
   const hasPlaceholderEmail = user?.user_metadata?.email_is_placeholder === true
 
-  useEffect(() => {
-    const saved = user?.user_metadata?.delivery_method as DeliveryMethod | undefined
-    // Auth state is hydrated asynchronously, so the saved delivery method must be applied after login data arrives.
-    if (saved) setDeliveryMethod(saved)
-  }, [user])
+  // Hydrated profile values are defaults. Preserve anything the buyer entered.
+  const profile = isRetailAccountCheckout ? user?.user_metadata : null
+  const fullName = enteredName ?? (typeof profile?.full_name === "string" ? profile.full_name : "")
+  const phone = enteredPhone ?? (typeof profile?.phone === "string" ? profile.phone : "")
+  const email = enteredEmail ?? (profile && !hasPlaceholderEmail ? user?.email || "" : "")
+  const deliveryAddress = enteredAddress ?? defaultAddress
+  const discountReady = user && items.length > 0 && discountRulesResolvedForUserId === user.id
+  const personalDiscount = discountReady ? loadedDiscount : null
+  const hasExclusivePersonalRules = discountReady && exclusiveRules
+  const loyaltyUserId = isRetailAccountCheckout && !pendingPayment ? user?.id : null
+  const loyalty = loyaltyUserId && loyaltyResult?.userId === loyaltyUserId ? loyaltyResult.data : undefined
+  const loyaltyError = loyalty === null
 
   useEffect(() => {
-    if (!user || user.user_metadata?.customer_type !== "individual") return
-    const profileName = typeof user.user_metadata?.full_name === "string" ? user.user_metadata.full_name : ""
-    const profilePhone = typeof user.user_metadata?.phone === "string" ? user.user_metadata.phone : ""
-    if (!fullName) setFullName(profileName)
-    if (!phone) setPhone(profilePhone)
-    if (!email && !hasPlaceholderEmail) setEmail(user.email || "")
-  }, [email, fullName, hasPlaceholderEmail, phone, user])
-
-  useEffect(() => {
-    if (defaultAddress) setDeliveryAddress((current) => current || defaultAddress)
-  }, [defaultAddress])
-
-  useEffect(() => {
+    if (!loyaltyUserId) return
     let cancelled = false
-    if (!isRetailAccountCheckout) {
-      setLoyalty(null)
-      return
-    }
     void getMyLoyalty().then((response) => {
-      if (!cancelled) setLoyalty(response)
+      if (!cancelled) setLoyaltyResult({ userId: loyaltyUserId, data: response.authenticated ? response : null })
     }).catch(() => {
-      if (!cancelled) setLoyalty(null)
+      if (!cancelled) setLoyaltyResult({ userId: loyaltyUserId, data: null })
     })
     return () => { cancelled = true }
-  }, [isRetailAccountCheckout, user?.id])
+  }, [loyaltyUserId, loyaltyReload])
 
   const lines = useMemo(() => items.map((item) => {
     const product = products.find((entry) => entry.id === item.productId)
@@ -144,9 +134,15 @@ export function ShopCheckout({
   const loyaltyMaximum = loyalty?.enabled && !loyaltyBlocked
     ? Math.min(loyalty.available, Math.floor(coffeeSubtotal * loyalty.maxRedemptionPercent / 100))
     : 0
-  const loyaltyDiscount = useLoyaltyPoints && !loyaltyBlocked ? Math.min(loyaltyPoints, loyaltyMaximum) : 0
+  const useLoyaltyPoints = pointsSelectedBy === loyaltyUserId && loyaltyMaximum > 0
+  const loyaltyPoints = Math.min(requestedPoints, loyaltyMaximum)
+  const loyaltyDiscount = useLoyaltyPoints ? loyaltyPoints : 0
   const discountAmount = appliedDiscountAmount + loyaltyDiscount
   const goodsTotal = Math.max(0, subtotal - discountAmount)
+  const quoteAddress = deliveryMethod === "sochi_delivery" && sochiAddressComplete ? deliveryAddress.trim() : ""
+  const sochiDeliveryQuote = quoteAddress && quoteResult?.address === quoteAddress && quoteResult.goodsTotal === goodsTotal
+    ? quoteResult.quote : null
+  const sochiDeliveryQuoteLoading = quoteAddress.length >= 4 && !sochiDeliveryQuote
   const deliveryCost = deliveryMethod === "cdek"
     ? cdekSelection?.deliveryCost || 0
     : deliveryMethod === "sochi_delivery"
@@ -163,12 +159,7 @@ export function ShopCheckout({
 
   useEffect(() => {
     let cancelled = false
-    if (!user || items.length === 0) {
-      setPersonalDiscount(null)
-      setHasExclusivePersonalRules(false)
-      setDiscountRulesResolvedForUserId(null)
-      return
-    }
+    if (!user || items.length === 0) return
 
     void previewShopPersonalDiscount(items).then((response) => {
       if (cancelled) return
@@ -183,6 +174,8 @@ export function ShopCheckout({
         setPersonalDiscount(null)
         return
       }
+      setPointsSelectedBy(undefined)
+      setLoyaltyPoints(0)
       setPersonalDiscount({
         discountAmount: response.discountAmount,
         discountLabel: response.discountLabel || "Персональная скидка",
@@ -196,47 +189,21 @@ export function ShopCheckout({
   }, [items, user])
 
   useEffect(() => {
-    if (loyaltyBlocked) {
-      setUseLoyaltyPoints(false)
-      setLoyaltyPoints(0)
-    }
-  }, [loyaltyBlocked])
-
-  useEffect(() => {
-    setLoyaltyPoints((current) => Math.min(current, loyaltyMaximum))
-  }, [loyaltyMaximum])
-
-  useEffect(() => {
-    if (deliveryMethod !== "sochi_delivery") {
-      setSochiDeliveryQuote(null)
-      setSochiDeliveryQuoteLoading(false)
-      return
-    }
-
-    const address = deliveryAddress.trim()
-    if (address.length < 4 || !sochiAddressComplete) {
-      setSochiDeliveryQuote(null)
-      setSochiDeliveryQuoteLoading(false)
-      return
-    }
-
+    if (quoteAddress.length < 4) return
     let cancelled = false
-    setSochiDeliveryQuoteLoading(true)
     const timeout = window.setTimeout(() => {
-      void quoteShopSochiDelivery({ address, goodsAmount: goodsTotal }).then((quote) => {
-        if (!cancelled) setSochiDeliveryQuote(quote)
+      void quoteShopSochiDelivery({ address: quoteAddress, goodsAmount: goodsTotal }).then((quote) => {
+        if (!cancelled) setQuoteResult({ address: quoteAddress, goodsTotal, quote })
       }).catch(() => {
-        if (!cancelled) setSochiDeliveryQuote({ available: false, cost: 0, zone: null, message: "Не удалось рассчитать доставку. Попробуйте ещё раз." })
-      }).finally(() => {
-        if (!cancelled) setSochiDeliveryQuoteLoading(false)
+        if (!cancelled) setQuoteResult({ address: quoteAddress, goodsTotal,
+          quote: { available: false, cost: 0, zone: null, message: "Не удалось рассчитать доставку" } })
       })
     }, 350)
-
     return () => {
       cancelled = true
       window.clearTimeout(timeout)
     }
-  }, [deliveryAddress, deliveryMethod, goodsTotal, sochiAddressComplete])
+  }, [quoteAddress, goodsTotal])
 
   function handleDeliveryMethodClick(method: DeliveryMethod) {
     // The schedule is an informational notice, not a confirmation step.
@@ -260,7 +227,7 @@ export function ShopCheckout({
     }
 
     if (useLoyaltyPoints) {
-      setUseLoyaltyPoints(false)
+      setPointsSelectedBy(undefined)
       setLoyaltyPoints(0)
     }
 
@@ -568,6 +535,12 @@ export function ShopCheckout({
               </div>
             </details>}
 
+            {isRetailAccountCheckout && loyaltyError && (
+              <p className="mt-5 text-sm text-[#8a4b1c]" role="alert">
+                Не удалось получить баланс баллов.{" "}
+                <button type="button" className="font-bold underline" onClick={() => setLoyaltyReload((value) => value + 1)}>Повторить</button>
+              </p>
+            )}
             {isRetailAccountCheckout && loyalty?.enabled && (
               <section className="mt-5 rounded-2xl border border-[#5b328a]/20 bg-[#f8f4fb] p-4">
                 <label className="flex cursor-pointer items-start gap-3">
@@ -582,7 +555,7 @@ export function ShopCheckout({
                         setPromoCode("")
                         setPromoError(null)
                       }
-                      setUseLoyaltyPoints(checked)
+                      setPointsSelectedBy(checked ? user?.id : undefined)
                       if (!checked) setLoyaltyPoints(0)
                       else setLoyaltyPoints(loyaltyMaximum)
                     }}
@@ -595,6 +568,7 @@ export function ShopCheckout({
                     </span>
                   </span>
                 </label>
+                {loyalty.reserved > 0 && <p className="mt-3 text-xs leading-5 text-[#655c55]">В заказах, ожидающих оплаты, зарезервировано {loyalty.reserved.toLocaleString("ru-RU")} Б.</p>}
                 {loyaltyBlocked && <p className="mt-3 text-xs leading-5 text-[#8a4b1c]">Баллы не суммируются с применённым промокодом или персональной скидкой.</p>}
                 {useLoyaltyPoints && !loyaltyBlocked && (
                   <div className="mt-4">

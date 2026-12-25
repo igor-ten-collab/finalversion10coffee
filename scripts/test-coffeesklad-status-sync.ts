@@ -83,8 +83,8 @@ test("catalog conflicts stop price reads and release the lock", async (t) => {
   let productReads = 0
   let releases = 0
   const payload = {
-    find: async () => {
-      productReads++
+    find: async ({ collection }: { collection: string }) => {
+      if (collection === "products") productReads++
       return { docs: [] }
     },
     update: async () => assert.fail("conflicting catalog must not be patched"),
@@ -101,6 +101,45 @@ test("catalog conflicts stop price reads and release the lock", async (t) => {
   assert.equal(releases, 1)
   assert.deepEqual(result.errors, ["Brazil: штрихкоды связаны с несколькими товарами"])
   assert.deepEqual(result.warnings, ["Service: нет группы второго уровня"])
+})
+
+test("delivery requires a unique link and matching number, even when the catalog fails", async (t) => {
+  useCoffeeskladFixture(t)
+  const rows = [
+    { external_id: "1", number: "A", status: "shipped" },
+    { external_id: "2", number: "B", status: "delivered" },
+    { external_id: "2", number: "B", status: "cancelled" },
+    { external_id: "3", number: "other", status: "delivered" },
+    { external_id: "4", number: "D", status: "delivered" },
+  ]
+  let requests = 0
+  globalThis.fetch = async (input) => {
+    if (String(input).endsWith("/orders-status")) {
+      requests++
+      return Response.json({ orders: rows })
+    }
+    return new Response(null, { status: 503 })
+  }
+  const updates: unknown[] = []
+  let page = 0
+  const payload = {
+    find: async () => ++page === 1
+      ? { docs: [{ id: 1, orderId: "A" }, { id: 2, orderId: "B" }], hasNextPage: true }
+      : { docs: [{ id: 3, orderId: "C" }, { id: 4, orderId: "D" }], hasNextPage: false },
+    update: async (args: unknown) => {
+      updates.push(args)
+      return { docs: [{ id: 4 }], errors: [] }
+    },
+  } as unknown as Payload
+  const result = await runCoffeeskladStatusSync(payload, { acquireLock: async () => acquiredLock() })
+  assert.equal(requests, 1)
+  assert.equal(result.orderStatusesUpdated, 1)
+  assert.equal(result.warnings.length, 2)
+  assert.equal(updates.length, 1)
+  assert.deepEqual((updates[0] as { data: unknown }).data, { status: "delivered" })
+  assert.match(JSON.stringify(updates), /"id":\{"equals":4\}/)
+  assert.match(JSON.stringify(updates), /"paymentStatus":\{"equals":"paid"\}/)
+  assert.deepEqual(result.errors, ["catalog-sync: HTTP 503"])
 })
 
 test("status worker skips import when another sync holds the lock", async (t) => {

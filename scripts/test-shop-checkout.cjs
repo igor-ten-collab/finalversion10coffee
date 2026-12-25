@@ -27,7 +27,7 @@ test('delivery selection survives all notice dismissal paths and reaches order s
   const submissions = []
   const cart = { items: [{ id: 'coffee-kg', productId: 'coffee', variantId: 'kg', quantity: 1 }], hydrated: true,
     pendingPayment: null, clearCart() { throw new Error('Test must not finish an order') }, setPendingPayment() {} }
-  const products = [{ id: 'coffee', name: 'Coffee', slug: 'coffee', images: [],
+  const products = [{ id: 'coffee', name: 'Coffee', slug: 'coffee', images: [], product_type_schema: 'coffee',
     variants: [{ id: 'kg', name: '1 кг', price: 2570, weight_grams: 1000 }] }]
   const mocks = {
     'next/link': { default: ({ children, ...props }) => h('a', props, children) },
@@ -123,5 +123,38 @@ test('delivery selection survives all notice dismissal paths and reaches order s
         })
       }
     }
+    await t.test('retail checkout reloads released points and submits the actual coffee discount', async () => {
+      const user = { id: 'retail', user_metadata: { customer_type: 'individual', delivery_method: 'self_pickup' } }
+      mocks['@/providers/auth-provider'].useAuth = () => ({ user })
+      mocks['@/lib/actions/shop-orders'].previewShopPersonalDiscount = async () => ({ success: true })
+      let reads = 0
+      mocks['@/lib/actions/loyalty'].getMyLoyalty = async () => {
+        if (++reads === 1) throw Error('temporary error')
+        return { authenticated: true, enabled: true, balance: 600, available: 600, reserved: 0,
+          maxRedemptionPercent: 20, tiers: [{ minSubtotal: 1000, percent: 5 }] }
+      }
+      const container = document.createElement('div')
+      document.body.append(container)
+      const reactRoot = createRoot(container)
+      const render = () => act(async () => { reactRoot.render(h(ShopCheckout, { products, onlinePaymentReady: true })) })
+      try {
+        cart.pendingPayment = { orderId: 'old-order' }
+        await render()
+        assert.equal(reads, 0)
+        cart.pendingPayment = null
+        await render()
+        assert.match(container.textContent, /Не удалось получить баланс/)
+        await act(async () => { container.querySelector('[role="alert"] button').click() })
+        const label = [...container.querySelectorAll('label')].find(row => row.textContent.includes('Списать баллы'))
+        await act(async () => { label.querySelector('input').click() })
+        assert.equal(container.querySelector('#loyalty-points').value, '514')
+        assert.match(container.textContent, /ожидаемое начисление: 102 Б/)
+        await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })) })
+        assert.equal(submissions.at(-1).loyaltyPoints, 514)
+      } finally {
+        await act(async () => { reactRoot.unmount() })
+        container.remove()
+      }
+    })
   } finally { await window.happyDOM.close() }
 })

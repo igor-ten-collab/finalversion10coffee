@@ -12,6 +12,7 @@ interface OrderReceiptLine {
   variantName?: string | null
   quantity?: number | null
   totalPrice?: number | null
+  discountAmount?: number | null
 }
 
 const VAT_CODES: Record<string, YooKassaVatCode> = {
@@ -42,6 +43,7 @@ function receiptDescription(line: OrderReceiptLine) {
 export function buildYooKassaReceiptItems(params: {
   items?: OrderReceiptLine[] | null
   discountAmount?: number | null
+  loyaltyPointsRedeemed?: number | null
   deliveryCost?: number | null
   vatRate?: string | null
   vatCustomRate?: number | string | null
@@ -57,7 +59,13 @@ export function buildYooKassaReceiptItems(params: {
     Math.max(0, Math.round((Number(params.discountAmount) || 0) * 100)),
   )
 
-  const exactDiscounts = source.map(({ totalKopecks }) =>
+  // Checkout allocates points to coffee lines only. Keep those exact amounts
+  // for both the original receipt and payment retries on mixed carts.
+  const savedDiscounts = source.map(({ line }) => Math.round(Number(line.discountAmount || 0) * 100))
+  const useSavedDiscounts = Number(params.loyaltyPointsRedeemed) > 0
+    && savedDiscounts.every((amount, index) => amount >= 0 && amount <= source[index].totalKopecks)
+    && savedDiscounts.reduce((sum, amount) => sum + amount, 0) === discountKopecks
+  const exactDiscounts = useSavedDiscounts ? savedDiscounts : source.map(({ totalKopecks }) =>
     subtotalKopecks > 0 ? totalKopecks * discountKopecks / subtotalKopecks : 0,
   )
   const allocatedDiscounts = exactDiscounts.map(Math.floor)

@@ -7,6 +7,7 @@ import { calculateClientDiscount, type ClientDiscountLine } from "@/lib/discount
 import { signUp } from "@/lib/actions/auth"
 import { buildMoyskladStockLossLines } from "@/lib/moysklad/sync"
 import { getMoyskladConfig } from "@/lib/moysklad/config"
+import { getCoffeeskladConfig } from "@/lib/coffeesklad/config"
 import { createYooKassaPayment } from "@/lib/payments/yookassa"
 import { buildYooKassaReceiptItems } from "@/lib/payments/yookassa-receipt"
 import { createOrderPaymentToken } from "@/lib/payments/order-payment-token"
@@ -642,8 +643,8 @@ async function createShopOrderInternal(input: ShopOrderInput): Promise<ShopOrder
     }
   })
 
-  const retailMoyskladConfig = getMoyskladConfig("retail")
-  const shouldSyncRetailOrder = retailMoyskladConfig.enabled
+  const warehouseEnabled = getCoffeeskladConfig().enabled
+  const shouldSyncRetailOrder = !warehouseEnabled && getMoyskladConfig("retail").enabled
   const orderData: RequiredDataFromCollectionSlug<"orders"> = {
     salesChannel: "retail",
     customerType: "individual",
@@ -652,6 +653,7 @@ async function createShopOrderInternal(input: ShopOrderInput): Promise<ShopOrder
     paymentStatus: "pending",
     status: "new",
     cartOwnerId: currentUser?.id,
+    coffeeskladSyncStatus: warehouseEnabled ? "pending" : "disabled",
     moyskladSyncStatus: shouldSyncRetailOrder ? "pending" : "disabled",
     customerFullName: fullName,
     customerEmail: email,
@@ -712,6 +714,7 @@ async function createShopOrderInternal(input: ShopOrderInput): Promise<ShopOrder
     receiptItems: buildYooKassaReceiptItems({
       items,
       discountAmount,
+      loyaltyPointsRedeemed: requestedLoyaltyPoints,
       deliveryCost,
       vatRate: order.vatRate,
       vatCustomRate: order.vatCustomRate,
