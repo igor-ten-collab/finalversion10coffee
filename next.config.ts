@@ -46,6 +46,11 @@ const longCacheHeaders = [
   { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
 ]
 
+// Оставляем logo.svg и favicon.svg открытыми для индексации по обоим адресам.
+// Правило действует только в корне сайта и не затрагивает фото из /api/media/file/.
+const rootAssetPattern = "(?!(?:logo|favicon)\\.svg$)[^/]+\\.(?:avif|gif|jpe?g|png|svg|webp|mp4|webm|pdf)"
+const noindexHeaders = [{ key: "X-Robots-Tag", value: "noindex" }]
+
 const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
@@ -76,6 +81,15 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
+      {
+        source: `/:file(${rootAssetPattern})`,
+        headers: noindexHeaders,
+      },
+      {
+        source: "/_next/image",
+        has: [{ type: "query", key: "url", value: `/${rootAssetPattern}` }],
+        headers: noindexHeaders,
+      },
       {
         source: "/:path*.mp4",
         headers: longCacheHeaders,
